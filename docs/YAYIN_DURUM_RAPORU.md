@@ -1498,3 +1498,5 @@ Android AssistantPhotoHistoryTest: 4 test geçti (yanıt kimliğiyle eşleşme, 
 
 30 Kasım son kabul: Kullanıcı tablette hesabına giriş yaptı. Canlı backend üzerinden 29 Kasım tarihli kayıtlı sohbetin gerçek radar fotoğrafı önizleme olarak yüklendi ve dokunularak tam görsel açıldı; ekran görüntüsüyle doğrulandı. Model çağrısı veya yeni mesaj gönderilmedi, veri silinmedi. Kanıt .artifacts/photo-history-20261130/full-photo.png (yerel; Git'e eklenmez). Backend tam regresyon: 324 geçti, ayrı PostgreSQL ortamı gerektiren 13 test atlandı. Android: 1017 JVM ve 3 hedefli cihaz testi geçti.
 Uygulama force-stop sonrası yeniden açıldı; aynı kayıtlı sohbet fotoğrafının önizlemesi canlıdan tekrar geldi. Tabletin geçici açık kalma ayarı test sonunda 0 olarak geri yüklendi.
+
+30 Kasım yeni Play paketi: versionCode 9 / versionName 1.3.3 olarak artırıldı. Kaynak 8b408ef üzerindeki doğrulanmış geçmiş fotoğraf desteğini içerir; imzalı release AAB bu sürüm commitinden üretilecek. Play iç test ve gerçek 16 KB cihaz doğrulaması ayrı açık kontrollerdir.
