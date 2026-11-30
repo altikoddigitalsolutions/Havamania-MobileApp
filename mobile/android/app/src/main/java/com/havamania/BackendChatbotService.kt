@@ -43,7 +43,26 @@ data class BackendChatbotAskResponse(
 @Serializable
 data class AssistantAttachmentReceipt(val attachment_id: String, val media_type: String, val size: Int)
 
+@Serializable
+data class AssistantPhotoReadRequest(val attachment_id: String, val variant: String)
+@Serializable
+data class AssistantPhotoListRequest(val conversation_id: String)
+@Serializable
+data class AssistantHistoryPhoto(val attachment_id: String, val message_id: String? = null,
+    val media_type: String, val size: Int, val created_at: String)
+@Serializable
+data class AssistantConversationPhotos(val conversation_id: String, val photos: List<AssistantHistoryPhoto>)
+
 interface BackendChatbotService : BackendFcmService {
+    @retrofit2.http.Streaming
+    @POST("v1/chatbot/photo")
+    suspend fun readPhoto(@Header("Authorization") authorization: String,
+        @Body request: AssistantPhotoReadRequest): Response<okhttp3.ResponseBody>
+
+    @POST("v1/chatbot/photos")
+    suspend fun listPhotos(@Header("Authorization") authorization: String,
+        @Body request: AssistantPhotoListRequest): Response<AssistantConversationPhotos>
+
     @retrofit2.http.Multipart
     @POST("v1/chatbot/attachments")
     suspend fun uploadPhoto(@Header("Authorization") authorization: String,

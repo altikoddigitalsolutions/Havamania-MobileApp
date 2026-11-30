@@ -1474,3 +1474,27 @@ Bunlar gerçek üretim hata penceresi/ortak saver ve sentetik owner/hata callbac
 30 Kasım profil uyarısı son doğrulama: ayrı com.havamania QA kimliğinde testDebugUnitTest 1013 test/0 başarısızlık/0 hata/0 atlama geçti; ProfileLoadErrorScopeTest 4/4 başarılı. Üretim Kotlin ve cihaz paketi derlendi. SM-T500 Android 12 üzerinde ProfileLoadErrorUiTest 4/4 geçti: LIGHT/DARK yüzde200 yazıda kapatma/tekrar ayrımı, normal owner değişimi ve yeni StateRestorationTester aynı owner/hata kapalı kalması, B owner'da görünme, farklı hata mesajında yeniden görünme. Yeni restore senaryosunda 1 tekrar ve 3 açık kapatma callback'i beklenen sayıda oluştu; kendiliğinden tekrar yok.
 
 Bunlar üretim pencere/saver ve sentetik owner/mesaj callback testidir; gerçek ProfileViewModel/Firebase/Firestore, gerçek Activity/süreç ölümü veya gecikmiş eski onRetry/onDismiss olayının gerçek modelde beklenen sahibi etkilemesi ayrıca doğrulanmalı. Tam profil akışı/telefon/yatay/TalkBack bu koşuyla kapanmaz; yüzde200 tema kabulü bu bileşenin önceki testleriyle sınırlıdır. Gerçek kullanıcı profili değiştirilmedi; test model/API isteği yapmadı. Şarjda ekran açık ayarı geçici 3'ten eski 0 değerine geri yüklendi ve doğrulandı. Son kanıtlar .artifacts/profile-error-20261130/results altında; diff kontrolü geçti. Kaynaklar yerel, push/yeni AAB/dağıtım yok. Önceki teslim 1.3.2/v8 AAB bu değişikliği içermez; eski fotoğraf okuma sözleşmesi bekleniyor.
+
+
+### 30 Kasım — geçmiş asistan fotoğrafları / v5 bağlantısı
+- Ekip platformdaki `/photo`, `/photos`, `/delete-conversation` uçlarının canlı olduğunu bildirdi; kimlik doğrulamalı canlı kabul testi henüz yapılmadı.
+- Backend: Firebase oturumundan türetilen kullanıcı kimliğiyle `/v1/chatbot/photo` ve `/v1/chatbot/photos` geçidi eklendi. Köprü anahtarı mobil uygulamaya verilmez. Yanıtlar no-store; görsel türü ve boyutu sınırlı, yönlendirme izlenmez.
+- Android: geçmiş mesajlarda fotoğraf önizleme ve dokunarak tam görüntüleme eklendi. Eski kayıtlarda fotoğraflar platform yanıt message_id üzerinden eşleştirilir; belirsiz kayıtlar tahmin edilmez. Hesap/konuşma değişince eski yanıtlar gösterilmez.
+- İzin geri çekme davranışı korundu: backend okuma için kayıtlı assistant_accepted ister; yeni izin sürümü zorunlu tutulmaz. Bu ürün politikası platformdaki daha esnek okuma politikasından ayrıdır.
+- Doğrulama: Android compileDebugKotlin geçti. Fotoğraf yükleme/okuma backend paketi 31 test geçti; yeni Python kaynakları Ruff kontrolünden geçti.
+- Açık: yeni backend geçidinin dağıtımı, güncel APK ile gerçek geçmiş fotoğrafını açma ve hesap değişimi cihaz testi. Platform konuşma silme ucunun mevcut kalıcı silme kuyruğuna bağlanması ayrı açık iş; bu çalışmada gerçek veri silinmedi.
+
+Android AssistantPhotoHistoryTest: 4 test geçti (yanıt kimliğiyle eşleşme, belirsiz/null kimliği reddetme, mükerrer yanıtı reddetme, kayıtlı fotoğraf kimliklerini koruma). Canlı ve cihaz doğrulaması açık.
+
+30 Kasım canlı kontrol: api.havamania.com/v1/chatbot/photo ve /photos için kimliksiz POST yanıtı 404 {detail: Not Found}. Yeni geçit bu adreste henüz görünmüyor; gerçek hesap geçmiş fotoğraf kabul testi bu dağıtım tamamlanmadan geçmedi. Platform köprüsünün yayımlandığı bilgisi mobil backend geçidinin yayımlandığını doğrulamıyor.
+
+### 30 Kasım — ekip yamasının depoyla eşitlenmesi ve son kontrol
+- Ekip mobil backend geçidini sunucuda yama olarak yayımladı. Kimliksiz canlı POST /v1/chatbot/photo ve /photos artık 401 dönüyor; önceki 404 engeli giderilmiş. Gerçek kullanıcı fotoğraf okuma kabul testi giriş bekliyor.
+- Yeni backend modülleri ve router bağlantısı depoya alınacak şekilde hazırlandı. Ruff I001 ve SIM117 düzeltildi; standart kurallara bu iki kural eklenerek kontrol temiz geçti. Backend yükleme/okuma paketi 33 test geçti; HTTP oturumu, kayıtlı izin, kimliği istemciden değiştirmeyi reddetme ve okuma sırasında izin geri çekilmesini engelleme doğrulandı. Global middleware Cache-Control başlığını no-store olarak sabitliyor.
+- Ayrı kayıtlı sohbet detay ekranındaki eksik bağlantı da tamamlandı; fotoğraf okuma, eski kimlikleri geri getirme, izin penceresi ve izin geri çekilince açık görselleri kaldırma eklendi.
+- Güncel QA APK tablette kuruldu. İki geçmiş fotoğraf testi (önizleme/tam ekran/kapatma ve silinen fotoğrafta sonsuz tekrar sunmama) ve mevcut mesaj fotoğrafı testi geçti: toplam 3 cihaz testi. Bu testler yerel görsel verisiyle çalışır; canlı hesap testi yerine geçmez.
+- /delete-conversation bağlantısı açık iş olmaya devam ediyor; bu çalışmada gerçek sohbet silinmedi.
+- Android JVM sonuçları: {'tests': 1017, 'failures': 0, 'errors': 0, 'skipped': 0}.
+
+30 Kasım son kabul: Kullanıcı tablette hesabına giriş yaptı. Canlı backend üzerinden 29 Kasım tarihli kayıtlı sohbetin gerçek radar fotoğrafı önizleme olarak yüklendi ve dokunularak tam görsel açıldı; ekran görüntüsüyle doğrulandı. Model çağrısı veya yeni mesaj gönderilmedi, veri silinmedi. Kanıt .artifacts/photo-history-20261130/full-photo.png (yerel; Git'e eklenmez). Backend tam regresyon: 324 geçti, ayrı PostgreSQL ortamı gerektiren 13 test atlandı. Android: 1017 JVM ve 3 hedefli cihaz testi geçti.
+Uygulama force-stop sonrası yeniden açıldı; aynı kayıtlı sohbet fotoğrafının önizlemesi canlıdan tekrar geldi. Tabletin geçici açık kalma ayarı test sonunda 0 olarak geri yüklendi.

@@ -132,10 +132,59 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
     private var photoGeneration = 0L
     var messagePhotos by mutableStateOf<Map<String, List<AssistantPhoto>>>(emptyMap())
         private set
+    internal var historyPhotoRecovery by mutableStateOf(HistoryPhotoRecovery.IDLE)
+        private set
+    private var historyPhotoJob: Job? = null
+    private val unavailableHistoryPhotos = mutableSetOf<String>()
+
+    internal suspend fun readHistoryPhoto(id: String, variant: String, token: String): ByteArray {
+        if (token != photoSelectionToken()) throw kotlinx.coroutines.CancellationException("Photo session changed")
+        if (currentUid == "legacy") throw AssistantPhotoReadFailure(PhotoReadProblem.BLOCKED, "Fotoğrafları açmak için giriş yapın.")
+        val canonical = canonicalPhotoId(id) ?: throw AssistantPhotoReadFailure(PhotoReadProblem.NOT_FOUND, "Fotoğraf kaydı geçerli değil.")
+        if (canonical in unavailableHistoryPhotos) throw AssistantPhotoReadFailure(PhotoReadProblem.NOT_FOUND, "Fotoğraf artık kullanılamıyor.")
+        try {
+            val bytes = assistantRepository.readHistoryPhoto(canonical, variant, currentUid)
+            if (token != photoSelectionToken()) throw kotlinx.coroutines.CancellationException("Photo session changed")
+            return bytes
+        } catch (error: AssistantPhotoReadFailure) {
+            if (token != photoSelectionToken()) throw kotlinx.coroutines.CancellationException("Photo session changed")
+            if (error.problem == PhotoReadProblem.NOT_FOUND) unavailableHistoryPhotos.add(canonical)
+            throw error
+        }
+    }
+
+    fun retryHistoryPhotos() {
+        if (historyPhotoJob?.isActive == true) return
+        if (currentUid == "legacy") { historyPhotoRecovery = HistoryPhotoRecovery.FAILED; return }
+        val conversation = currentConversationId
+        val token = photoSelectionToken()
+        historyPhotoRecovery = HistoryPhotoRecovery.LOADING
+        historyPhotoJob = accountTasks.launch { owner ->
+            try {
+                val photos = assistantRepository.listHistoryPhotos(conversation, owner)
+                ensureOwner(owner)
+                if (token == photoSelectionToken() && conversation == currentConversationId) {
+                    _messages.value = recoverHistoryPhotoIds(_messages.value, photos)
+                    historyPhotoRecovery = HistoryPhotoRecovery.DONE
+                }
+            } catch (error: kotlinx.coroutines.CancellationException) { throw error }
+            catch (error: Exception) {
+                if (token == photoSelectionToken() && conversation == currentConversationId) {
+                    historyPhotoRecovery = if (error is AssistantPhotoReadFailure && error.problem == PhotoReadProblem.NOT_FOUND)
+                        HistoryPhotoRecovery.UNAVAILABLE else HistoryPhotoRecovery.FAILED
+                }
+            }
+        }
+    }
+
     private val pendingPhotos = mutableMapOf<String, List<AssistantPhoto>>()
 
     private fun clearPhotos() {
         photoGeneration++
+        historyPhotoJob?.cancel()
+        historyPhotoJob = null
+        historyPhotoRecovery = HistoryPhotoRecovery.IDLE
+        unavailableHistoryPhotos.clear()
         photoJob?.cancel()
         photoJob = null
         selectedPhotos = emptyList()
@@ -523,6 +572,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                     currentConversationId = conversationId
                     _messages.value = history.messages
                     _requestState.value = AssistantRequestState.SUCCESS
+                    if (history.messages.any { it.isUser && it.photoCount > 0 && it.attachmentIds.isEmpty() }) retryHistoryPhotos()
                 } else {
                     _requestState.value = AssistantRequestState.ERROR
                 }

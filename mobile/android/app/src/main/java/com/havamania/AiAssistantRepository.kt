@@ -12,6 +12,71 @@ import kotlin.coroutines.cancellation.CancellationException
 class AiAssistantRepository(
     private val api: BackendChatbotService = BackendChatbotFactory.create()
 ) {
+    private companion object { val historicalReads = kotlinx.coroutines.sync.Semaphore(4) }
+
+    private suspend fun checkPhotoOwner(owner: String) {
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        if (com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid != owner) throw CancellationException("Account changed")
+        if (AndroidAssistantWithdrawalStore().pending(owner)) throw AssistantPhotoReadFailure(PhotoReadProblem.BLOCKED, "Asistan izinlerini kontrol et.")
+    }
+
+    private suspend fun <T> photoResponse(owner: String, action: suspend (String) -> retrofit2.Response<T>): retrofit2.Response<T> {
+        checkPhotoOwner(owner)
+        val user = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser ?: throw CancellationException("Account changed")
+        var token = user.getIdToken(false).await()?.token ?: throw IOException()
+        checkPhotoOwner(owner)
+        var response = action("Bearer $token")
+        if (response.code() == 401) {
+            response.errorBody()?.close()
+            token = user.getIdToken(true).await()?.token ?: throw IOException()
+            checkPhotoOwner(owner)
+            response = action("Bearer $token")
+        }
+        try { checkPhotoOwner(owner) }
+        catch (error: Exception) {
+            (response.body() as? okhttp3.ResponseBody)?.close()
+            response.errorBody()?.close()
+            throw error
+        }
+        return response
+    }
+
+    internal suspend fun readHistoryPhoto(id: String, variant: String, owner: String): ByteArray = withContext(Dispatchers.IO) {
+        val canonical = canonicalPhotoId(id) ?: throw AssistantPhotoReadFailure(PhotoReadProblem.NOT_FOUND, "Fotoğraf kaydı geçerli değil.")
+        require(variant in setOf("preview", "full"))
+        historicalReads.acquire()
+        try {
+            var retried = false
+            while (true) {
+                val response = photoResponse(owner) { api.readPhoto(it, AssistantPhotoReadRequest(canonical, variant)) }
+                if (response.isSuccessful) {
+                    val body = response.body() ?: throw IOException()
+                    val context = kotlinx.coroutines.currentCoroutineContext()
+                    val bytes = readHistoricalPhotoBody(body, variant) { context.ensureActive() }
+                    checkPhotoOwner(owner)
+                    return@withContext bytes
+                }
+                val failure = photoReadFailure(response)
+                if (!retried && response.code() == 503 && failure.retryAfter in 1..30) {
+                    retried = true
+                    kotlinx.coroutines.delay(failure.retryAfter * 1000)
+                    checkPhotoOwner(owner)
+                } else throw failure
+            }
+            @Suppress("UNREACHABLE_CODE") byteArrayOf()
+        } finally { historicalReads.release() }
+    }
+
+    internal suspend fun listHistoryPhotos(conversation: String, owner: String): List<AssistantHistoryPhoto> = withContext(Dispatchers.IO) {
+        val id = canonicalPhotoId(conversation) ?: throw IOException()
+        val response = photoResponse(owner) { api.listPhotos(it, AssistantPhotoListRequest(id)) }
+        if (!response.isSuccessful) throw photoReadFailure(response)
+        val body = response.body() ?: throw IOException()
+        if (canonicalPhotoId(body.conversation_id) != id || body.photos.size > 10000) throw IOException()
+        checkPhotoOwner(owner)
+        body.photos
+    }
+
     suspend fun uploadPhoto(bytes: ByteArray, owner: String): String = withContext(Dispatchers.IO) {
         val user = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
             ?: throw TerminalAssistantException("Fotoğraf göndermek için giriş yapın.")

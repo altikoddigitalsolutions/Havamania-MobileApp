@@ -37,7 +37,7 @@ fun AiHistoryDetailScreen(
         }
     ) { padding ->
         if (item != null) {
-            AiHistoryDetailMessages(item, Modifier.padding(padding))
+            AiHistoryDetailPhotoContent(item, owner, Modifier.padding(padding))
         } else {
             Column(modifier = Modifier.fillMaxSize().padding(padding).padding(24.dp),
                 horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
@@ -59,7 +59,7 @@ fun AiHistoryDetailScreen(
 }
 
 @Composable
-internal fun AiHistoryDetailMessages(item: AiHistoryEntity, modifier: Modifier = Modifier) {
+internal fun AiHistoryDetailMessages(item: AiHistoryEntity, modifier: Modifier = Modifier, photoAccess: AssistantPhotoAccess? = null) {
     val themeColors = HavamaniaTheme.colors
     val themeStyles = HavamaniaTheme.styles
     val dateFormat = remember { SimpleDateFormat("d MMMM yyyy, HH:mm", Locale.forLanguageTag("tr")) }
@@ -94,7 +94,63 @@ internal fun AiHistoryDetailMessages(item: AiHistoryEntity, modifier: Modifier =
             }
         }
         items(item.messages) { msg ->
-            ChatBubble(message = msg, c = themeColors, onRetry = null, onActionClick = null)
+            ChatBubble(message = msg, c = themeColors, onRetry = null, onActionClick = null, photoAccess = photoAccess)
         }
+    }
+}
+
+/** Read-only photo access for saved history; never sends a model request or modifies the record. */
+@Composable
+private fun AiHistoryDetailPhotoContent(item: AiHistoryEntity, owner: String, modifier: Modifier) {
+    key(owner, item.id) {
+        val scope = rememberCoroutineScope()
+        val repository = remember { AiAssistantRepository() }
+        val consent = remember { AssistantConsentController(scope,
+            { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: "legacy" }) }
+        val consentState by consent.state.collectAsStateWithLifecycle()
+        var generation by remember { mutableIntStateOf(0) }
+        var blocked by remember { mutableStateOf(false) }
+        var retry by remember { mutableIntStateOf(0) }
+        var recovery by remember { mutableStateOf(HistoryPhotoRecovery.IDLE) }
+        var recovered by remember(item.messages) { mutableStateOf(item.messages) }
+        val unavailable = remember { mutableSetOf<String>() }
+        DisposableEffect(consent) { onDispose { consent.reset() } }
+        fun revoke() { blocked = true; generation++; consent.revoke() }
+        AssistantConsentDialog(consentState, consent::save, ::revoke,
+            { if (consentState.retry == ConsentRetry.REVOKE || consentState.withdrawalPending) revoke() else consent.retry() },
+            consent::dismiss)
+        LaunchedEffect(consentState.allowed, consentState.visible) {
+            if (blocked && consentState.allowed && !consentState.visible) {
+                blocked = false; generation++; retry++
+            }
+        }
+        LaunchedEffect(item.messages, retry, blocked) {
+            if (blocked || item.messages.none { it.isUser && it.photoCount > 0 && it.attachmentIds.isEmpty() }) return@LaunchedEffect
+            recovery = HistoryPhotoRecovery.LOADING
+            try {
+                val photos = repository.listHistoryPhotos(item.id, owner)
+                recovered = recoverHistoryPhotoIds(item.messages, photos)
+                recovery = HistoryPhotoRecovery.DONE
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (error: Exception) {
+                recovery = if (error is AssistantPhotoReadFailure && error.problem == PhotoReadProblem.NOT_FOUND)
+                    HistoryPhotoRecovery.UNAVAILABLE else HistoryPhotoRecovery.FAILED
+            }
+        }
+        val photoAccess = AssistantPhotoAccess("$owner:${item.id}:$generation", read = { id, variant ->
+            if (blocked || owner == "legacy" || item.userId != owner)
+                throw AssistantPhotoReadFailure(PhotoReadProblem.BLOCKED, "Fotoğrafı açmak için asistan izinlerini kontrol et.")
+            if (id in unavailable) throw AssistantPhotoReadFailure(PhotoReadProblem.NOT_FOUND, "Fotoğraf artık kullanılamıyor.")
+            val startGeneration = generation
+            try {
+                val bytes = repository.readHistoryPhoto(id, variant, owner)
+                if (startGeneration != generation || blocked) throw kotlinx.coroutines.CancellationException("Photo access changed")
+                bytes
+            } catch (error: AssistantPhotoReadFailure) {
+                if (error.problem == PhotoReadProblem.NOT_FOUND) unavailable.add(id)
+                throw error
+            }
+        }, recovery = recovery, recover = { retry++ }, openPermissions = { consent.open() })
+        AiHistoryDetailMessages(item.copy(messages = recovered), modifier, photoAccess)
     }
 }

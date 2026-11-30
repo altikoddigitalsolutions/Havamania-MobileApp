@@ -62,6 +62,12 @@ fun AiChatScreen(
         { uris, token -> viewModel.addPhotos(uris, token) },
         viewModel::photoPickerUnavailable
     )
+    val photoToken = viewModel.photoSelectionToken()
+    val photoAccess = AssistantPhotoAccess(photoToken,
+        read = { id, variant -> viewModel.readHistoryPhoto(id, variant, photoToken) },
+        recovery = viewModel.historyPhotoRecovery,
+        recover = viewModel::retryHistoryPhotos,
+        openPermissions = { viewModel.assistantConsent.open() })
     val messages by viewModel.messages.collectAsStateWithLifecycle()
     val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
     val isSending by viewModel.isSending.collectAsStateWithLifecycle()
@@ -229,6 +235,7 @@ fun AiChatScreen(
                     items(items = messages, key = { it.id }) { message ->
                         ChatBubble(message, themeColors,
                             photos = viewModel.messagePhotos[message.id].orEmpty(),
+                            photoAccess = photoAccess,
                             onRetry = { viewModel.sendMessage(it, isRetry = true, retryRequestId = message.retryRequestId) },
                             onActionClick = { action ->
                                 if (action.type == AssistantActionType.CREATE_TRAVEL_PLAN) {

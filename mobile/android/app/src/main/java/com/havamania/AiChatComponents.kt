@@ -86,12 +86,13 @@ fun AssistantWeatherCard(data: WeatherData, c: HavamaniaColors) {
 }
 
 @Composable
-fun ChatBubble(
+internal fun ChatBubble(
     message: AltikodChatMessage,
     c: HavamaniaColors,
     onRetry: ((String) -> Unit)?,
     onActionClick: ((AssistantAction) -> Unit)?,
-    photos: List<AssistantPhoto> = emptyList()
+    photos: List<AssistantPhoto> = emptyList(),
+    photoAccess: AssistantPhotoAccess? = null
 ) {
     val isUser = message.isUser
 
@@ -119,10 +120,13 @@ fun ChatBubble(
             Column(modifier = Modifier.padding(12.dp)) {
                 if (isUser) {
                     if (photos.isNotEmpty()) AssistantMessagePhotos(photos)
+                    else if (photoAccess != null && message.attachmentIds.isNotEmpty())
+                        AssistantHistoricalMessagePhotos(message.attachmentIds, message.photoCount, photoAccess)
                     if (message.photoCount > 0) Text("${message.photoCount} fotoğraf", color = contentColor,
                         style = HavamaniaTheme.typography.caption)
-                    if (message.photoCount > 0 && photos.isEmpty()) {
-                        Text("Fotoğraf önizlemesi bu oturumda bulunmuyor.", color = contentColor,
+                    if (message.photoCount > 0 && photos.isEmpty() && message.attachmentIds.isEmpty()) {
+                        if (photoAccess != null) AssistantLegacyPhotoStatus(photoAccess)
+                        else Text("Fotoğraf önizlemesi bu oturumda bulunmuyor.", color = contentColor,
                             style = HavamaniaTheme.typography.caption)
                     }
                     Text(text = message.text, color = contentColor)
