@@ -4,6 +4,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.Density
 import com.havamania.ui.theme.*
@@ -48,5 +49,36 @@ class ProfileLoadErrorUiTest {
         compose.onNodeWithText("Vazgeç").performClick()
         compose.runOnIdle { owner.value = "b" }
         compose.onNodeWithText("Profil yüklenemedi").assertIsDisplayed()
+    }
+    @Test fun restoredDismissalBelongsToTheSameOwnerAndErrorOnly() {
+        val restoration = StateRestorationTester(compose)
+        var owner = "a"
+        var message = PROFILE_DATA_ERROR
+        var retries = 0
+        var dismissals = 0
+        restoration.setContent {
+            val colors = ThemeFactory.createColors(AppTheme.DARK)
+            CompositionLocalProvider(LocalHavamaniaColors provides colors,
+                LocalHavamaniaTypography provides ThemeFactory.createTypography(colors)) {
+                MaterialTheme {
+                    ProfileLoadErrorDialog(message, owner, { retries++ }, { dismissals++ })
+                }
+            }
+        }
+        compose.onNodeWithText("Vazgeç").performClick()
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("Profil yüklenemedi").assertDoesNotExist()
+        compose.runOnIdle { owner = "b" }
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("Profil yüklenemedi").assertIsDisplayed()
+        compose.onNodeWithText(PROFILE_DATA_ERROR).assertIsDisplayed()
+        compose.onNodeWithText("Vazgeç").performClick()
+        compose.runOnIdle { message = PROFILE_CONNECTION_ERROR }
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText(PROFILE_CONNECTION_ERROR).assertIsDisplayed()
+        compose.onNodeWithText("Tekrar dene").performClick()
+        compose.runOnIdle { assertEquals(1, retries); assertEquals(2, dismissals) }
+        compose.onNodeWithText("Vazgeç").performClick()
+        compose.runOnIdle { assertEquals(3, dismissals); assertEquals(1, retries) }
     }
 }

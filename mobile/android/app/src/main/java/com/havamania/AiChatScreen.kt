@@ -109,7 +109,8 @@ fun AiChatScreen(
     val responsive = LocalResponsiveValues.current
     val windowSize = LocalWindowSize.current
 
-    var showEndChatDialog by rememberSaveable(historyOwner) { mutableStateOf(false) }
+    var showEndChatDialog by rememberOwnerFlag(historyOwner.orEmpty(),
+        "saveChat:${conversationId ?: viewModel.currentConversationId}")
     var showExitConfirm by remember(historyOwner) { mutableStateOf(false) }
     LaunchedEffect(historySaveState) {
         if (historySaveState == ProfileSaveState.Saved) {
@@ -249,32 +250,23 @@ fun AiChatScreen(
         }
     }
 
-    if (showEndChatDialog || savingHistory) {
-        HavamaniaDialog(
-            onDismissRequest = { if (!savingHistory) showEndChatDialog = false },
-            title = "Sohbeti Kaydet?",
-            text = when (val state = historySaveState) {
-                ProfileSaveState.Saving -> "Kayıt onayı bekleniyor…"
-                is ProfileSaveState.Failed -> state.message
-                else -> if (isSending) "Yanıt tamamlandığında sohbeti kaydedebilirsin."
-                    else "Bu sohbeti geçmişe kaydedip yeni bir sohbet başlatmak istiyor musun?"
-            },
-            confirmText = if (historySaveState is ProfileSaveState.Failed) "TEKRAR DENE" else "KAYDET VE BİTİR",
-            confirmEnabled = !savingHistory && !isSending && messages.isNotEmpty(),
-            dismissEnabled = !savingHistory,
-            onConfirm = confirm@{
-                val snapshot = viewModel.messages.value
-                if (viewModel.isSending.value || snapshot.isEmpty()) return@confirm
-                historyViewModel.addHistoryItem(
-                    id = viewModel.currentConversationId,
-                    title = snapshot.firstOrNull { it.isUser }?.text?.take(30) ?: "Hava Sohbeti",
-                    summary = snapshot.lastOrNull { !it.isUser }?.text?.take(100) ?: "",
-                    messages = snapshot,
-                    cityName = currentWeatherData?.cityName
-                )
-            }
-        )
-    }
+    AssistantChatSavePrompt(
+        requested = showEndChatDialog, state = historySaveState,
+        isSending = isSending, hasMessages = messages.isNotEmpty(),
+        historyUnavailable = historyLoading || historyLoadFailed,
+        onDismiss = { showEndChatDialog = false },
+        onConfirm = confirm@{
+            val snapshot = viewModel.messages.value
+            if (viewModel.isSending.value || snapshot.isEmpty()) return@confirm
+            historyViewModel.addHistoryItem(
+                id = viewModel.currentConversationId,
+                title = snapshot.firstOrNull { it.isUser }?.text?.take(30) ?: "Hava Sohbeti",
+                summary = snapshot.lastOrNull { !it.isUser }?.text?.take(100) ?: "",
+                messages = snapshot,
+                cityName = currentWeatherData?.cityName
+            )
+        }
+    )
 
     if (showExitConfirm) {
         HavamaniaDialog(

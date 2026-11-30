@@ -5,7 +5,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.havamania.ui.theme.*
@@ -15,7 +14,7 @@ import java.util.Locale
 @Composable
 internal fun AssistantTripSuggestions(plans: List<TravelPlan>, owner: String, c: HavamaniaColors,
     enabled: Boolean, onAsk: (String) -> Boolean) {
-    var choosing by rememberSaveable(owner) { mutableStateOf(false) }
+    var choosing by rememberAssistantTripChooser(owner)
     var failed by remember(owner) { mutableStateOf(false) }
     val formatter = remember { DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.forLanguageTag("tr")) }
     fun ask(id: String) {
