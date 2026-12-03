@@ -1500,3 +1500,79 @@ Android AssistantPhotoHistoryTest: 4 test geçti (yanıt kimliğiyle eşleşme, 
 Uygulama force-stop sonrası yeniden açıldı; aynı kayıtlı sohbet fotoğrafının önizlemesi canlıdan tekrar geldi. Tabletin geçici açık kalma ayarı test sonunda 0 olarak geri yüklendi.
 
 30 Kasım yeni Play paketi: versionCode 9 / versionName 1.3.3 olarak artırıldı. Kaynak 8b408ef üzerindeki doğrulanmış geçmiş fotoğraf desteğini içerir; imzalı release AAB bu sürüm commitinden üretilecek. Play iç test ve gerçek 16 KB cihaz doğrulaması ayrı açık kontrollerdir.
+
+
+### 2 Aralık — sohbet silmenin platform ve fotoğraf temizliğine bağlanması
+- /v1/chatbot/delete-conversation geçidi ve Android bağlantısı eklendi. Kullanıcı kimliği oturumdan alınır; rıza geri çekilmiş olsa da kişinin kendi verisini silmesi engellenmez. Platform 200 onayı ve Firebase onayı olmadan yerel kuyruk tamamlanmaz.
+- Toplu silmede yerel ve yalnız uzakta bulunan kayıtların kimlikleri uzak silmeden önce kalıcılaştırılır. Her konuşma ayrı onaylanır; yarıda kalanlar aynı kullanıcı için yeniden denenir. Eski UUID olmayan belgeler platform konuşması olamayacağı için yalnız Firebase/yerel silinir.
+- Başarıda backend’in ilgili konuşmaya ait tekrar içeriği temizlenir. Kota rezervasyonundan sonra araya silme girerse bekleyen soru eski gövdeyi yeniden göndermez; model çağrısı yapılmadan ayrılan kota iade edilir.
+- Android 1022 birim testi ve tablette 11 izole veritabanı testi geçti. Yeni backend sözleşmesi / yarış testi paketi 15 test geçti. Gerçek kullanıcı sohbetleri silinmedi; canlı kabul testi yapılmış sayılmaz.
+- Canlı mobil backend silme geçidi kimliksiz kontrolde 404 döndü. Dağıtım ve yeni APK ile ayrı test konuşmasında kabul gerekiyor. 1.3.3 (9) AAB bu yeni çalışmayı içermez.
+- Açık sınırlar: uygulama kapalıyken WorkManager tekrarı, geçmişte tamamlanmış eski silmelerin geriye dönük platform temizliği, başka cihazdan aynı konuşmanın yeni istekle yeniden oluşturulması ve yalnız platformda kalmış kayıtsız konuşmaların toplu keşfi.
+- Dağıtım / kabul talimatı: docs/ASISTAN_SOHBET_SILME_DAGITIM.md.
+Son backend regresyonu: 339 test geçti; ayrı PostgreSQL ortamı gerektiren 13 test atlandı. Yeni kaynaklar I001/SIM117 dahil Ruff kontrolünden, chatbot.py standart Ruff kontrolünden geçti.
+
+
+### 2 Aralık — açık sohbette silme işaretinin izlenmesi
+- Günlük mesaj limitleri değiştirilmedi.
+- Kayıt geçmişten silindiğinde açık AiChatViewModel artık kullanıcı/konuşma kapsamındaki Room silme işaretini izler. İlgili sohbet sıfırlanır; mesajlar, taslak, seçili ve gönderilmiş fotoğraf önizlemeleri, bekleyen izin sonrası gönderim ve eski tekrar kimliği temizlenir. Fotoğraf nesil anahtarı değiştiği için açık görsel ve geç gelen görsel yanıtları eski oturuma yayımlanamaz.
+- Mesaj gönderimi, fotoğraf yükleme ve geçmiş fotoğraf okuma işlemlerinin öncesi/sonrasında silme işareti yeniden kontrol edilir. Veritabanı kontrolü başarısızsa istek gönderilmez; güvenli hata metni kullanılır.
+- Eski hesap/sohbet olayları başka ekrana etki edemez; gözlem işi değiştirilince veya ViewModel kapanınca iptal edilir. Toplu geçmiş silme işareti yeni, henüz kaydedilmemiş sohbetleri sıfırlama döngüsüne sokmaz.
+- Android derleme ve 1030 JVM testi geçti (8 yeni silme gözlem/yarış testi dahil). Tablette 13 izole silme sorgusu ve kuyruk regresyon testi geçti; gerçek hesap verisi silinmedi.
+- Önceki backend dağıtım kapısı devam ediyor: /v1/chatbot/delete-conversation canlı kabulü, güncel uygulama ile silinebilir ayrı test konuşması ve eski AAB’nin yenilenmesi gerekiyor. Bu çalışmada gerçek kullanıcı sohbeti silinmedi.
+
+
+### 2 Aralık — kayıtlı sohbet detayında silme ve fotoğraf temizliği
+- Detay yükleyicisi, ilk okuma kontrolüne ek olarak kullanıcı ve kayıt bazındaki kalıcı silme işaretini artık açık kaldığı süre boyunca izler. Silme başlarsa devam eden yükleme iptal edilir ve hazır içerik Missing durumuna alınır. Geç gelen, iptali dikkate almayan eski okuma sonucu tekrar yayımlanmaz.
+- Detay için toplu silme işareti, yalnız Firebase’den yüklenmiş ve henüz yerelde kaydı olmayan sohbeti de kapsar. Asistanın yeni kaydedilmemiş sohbeti için önceki ayrı davranış korunur.
+- Detay içeriği yalnız ekrandaki kayıt kimliği ve mevcut sahip eşleştiğinde çizilir; eski hesap veya önceki rotanın Ready sonucu yeni ekranda görünmez.
+- Fotoğraf listesi ve görsel okumasından önce/sonra detayın hâlâ açık, doğru kullanıcıya ait ve silinmemiş olduğu kontrol edilir. İçerik kaldırılınca önizleme ve tam ekran fotoğraf bileşimi de kapanır. Silme durumunu okumak başarısız olursa eski içerik gösterilmez; tekrar deneme sunulur.
+- Android derleme ve 1035 JVM testi geçti (5 yeni detay gözlem/yarış testi). Tablette 10 hedefli test geçti: açık tam ekran fotoğrafın silmeyle kaldırılması, sahip/rota ayrımı, gerçek Room invalidasyonu ve mevcut geçmiş/fotoğraf arayüz regresyonları. Testler sentetik veriyle çalıştı; gerçek kullanıcı sohbeti silinmedi. Mesaj limitleri değiştirilmedi.
+- Önceki canlı silme backend’i dağıtımı, ayrı silinebilir konuşmada uçtan uca kabul ve güncel yayın paketi hâlâ açık. 30 Kasım’daki 1.3.3 (9) AAB bu düzeltmeleri içermez.
+
+Bu test sırasında kullanılan tablet açık kalma ayarı önceki değeri olan 0’a geri yüklendi.
+
+
+### Sohbet silme — arka planda yeniden deneme
+- HistoryDeletionProcessor ortaklaştırıldı; ekran ve HistoryDeletionWorker aynı kilit ve kalıcı kuyruk üzerinden platform → Firebase → yerel onay sırasını uygular.
+- WorkManager işi Room niyeti yazılmadan önce aynı işlem kilidi altında kalıcılaştırılır. Ağ koşulu CONNECTED, artan bekleme başlangıcı 30 saniye, deneme süresi 90 saniye. Hata/süre aşımında niyet atılmaz.
+- İş yalnız eşleşen oturumda çalışır; ham UID yerine hesap özeti taşır. Hesap değişiminde eski iş iptal edilir; gecikmiş çıkış olayı yeniden giriş yapan hesabın yeni işini iptal edemez. Tam hesap temizliği ilgili işi de iptal eder.
+- Uygulama/giriş başlangıcında eski bekleyen istekler uzlaştırılır. Bildirim ve FCM toparlanması, silme kilidinde bekleyen uzlaştırmadan bağımsız çalışır.
+- Android 1041 JVM testi geçti (6 arka plan politika testi dahil). Tablette 16 izole test geçti: ortak işlemcide kısmi toplu silme / veritabanını yeniden açma, hesap değişimi, tam hesap temizliği, WorkManager iş kısıtları ve gerçek WorkManager üzerinde yanlış hesap işinin veri işlemeden bitmesi. Canlı platform/Firebase silme kabulü yapılmış sayılmaz.
+- Önceki “uygulama kapalıyken WorkManager yok” maddesi yerel uygulamada ele alındı; canlı backend dağıtımı, ayrı silinebilir konuşmada uçtan uca kontrol ve güncel yayın paketi yine gerekiyor. Android zorla durdurma/uygulama kaldırma ve OS zamanlama kısıtları için kesintisiz çalışma iddiası yok.
+- Takip: arka planda tamamlanan silmenin açık ekrandaki eski hata bildirimiyle anlık eşitlenmesi; geçmişte tamamlanmış eski silmelerin platform temizliği; çok cihazlı yeniden oluşturma ve yalnız platformda kalan konuşmaların keşfi.
+
+Arka plan takip notu: Sunucunun özel Retry-After bekleme süresinin kalıcı yeniden denemeye uygulanması ayrıca kontrol edilecek; mevcut iş artan WorkManager bekleme aralığını kullanıyor.
+
+
+### 3 Aralık — arka plan silmesinin açık ekranla eşitlenmesi
+- HistoryDeletionCompletionTracker eklendi. Kullanıcıya ve istek nesline bağlı, yalnız kalıcılaştırılmış niyetler için güncel Room sorgusuyla tamamlanma doğrulanır. Ekrandaki silme hatası ve tekrar eylemi temizlenir; liste yeniden okunur.
+- İlk boş kuyruk görüntüsü, WorkManager/Room kaydı başarısız olmuş isteği başarıya çeviremez. Aynı kayıt için yeni deneme, başka kayıt, hesap değişimi ve iptal durumlarında eski sorgunun sonucu yeni uyarıyı temizleyemez. Eski hesaba ait tekrar eylemi yeni hesapta çalışmaz.
+- Otomatik toparlanmanın silme aşamasından kalan ortak kayıt/silme uyarısı ayrı izlenir. Tüm silmeler onaylanınca bu uyarı da kalkar. Sonraki gerçek kayıt gönderme hataları yanlışlıkla temizlenmez; bekleyen kayıtlar saklanır.
+- Hata/ilerleme paneli ortak bileşene alındı. İlk arayüz turunda 8 hedefli test geçti. Ek ortak-uyarı kontrolünü içeren son turda 9 hedefli cihaz testi ve 1048 JVM testi geçti (7 yeni tamamlanma/yarış testi dahil). Silme uyarısı/tekrar düğmesinin ek dokunuş olmadan kalkması, gerçek Room onayı ve bekleyen gönderimlerin korunması doğrulandı.
+- Testler izole verilerle yapılır. Canlı backend silme yayını ve ayrı test konuşmasında uçtan uca kabul hâlâ açık. Önceki AAB bu değişiklikleri içermez.
+- Sonraki açık öncelik: sunucunun Retry-After süresinin kalıcı yeniden denemelerde uygulanması.
+
+Bu arayüz testi için geçici açık tutulan tablet, önceki ayar olan 0’a geri alındı.
+
+
+### 3 Aralık — sohbet silmede kalıcı sunucu beklemesi
+- Android 429 ve Retry-After içeren 503 silme yanıtlarında bekleme bitişini kullanıcıya bağlı, hash anahtarlı özel depolamaya yazar. Yeni işlemci/uygulama açılışında ön plan ve arka plan aynı kaydı kullanır; erken tekrar platform veya Firebase silme çağrısına geçmez.
+- Yeni WorkManager işinin ilk gecikmesi kalan süreye göre belirlenir. Eski iş daha erken uyansa bile işlemci süreyi kontrol eder. Sayısal ve HTTP tarih başlıkları okunur; üst sınır 24 saattir. Hesap silme temizliği yalnız ilgili hesabın bekleme kaydını kaldırır.
+- 1051 JVM testi geçti (3 yeni bekleme testi dahil). Gerçek Android depolama ve mevcut silme işlemcisi/Worker için 6 hedefli cihaz testi de geçti; gerçek kullanıcı sohbeti silinmedi.
+- Açık: backend köprüsünde 503 Retry-After aktarımı, cihaz saati değişimi dayanıklılığı ve canlı mobil silme ucunun dağıtımından sonra silinebilir test sohbetiyle uçtan uca kabul. Canlı silme sorunu bu yerel doğrulamayla tamamlandı sayılmaz.
+
+
+### 3 Aralık — backend silme bekleme başlığı aktarımı
+- 429 ve Retry-After içeren 503 yanıtları mobil uca bekleme başlığıyla aktarılıyor. Sayısal ve HTTP tarihli değerler 1–86400 saniyeye çevrilir; geçersiz başlık güvenli 5 saniye olur. Ham sunucu hata içeriği iletilmez, otomatik tekrar yapılmaz.
+- Başlık kontrolü hata gövdesinden önce yapılır; büyük veya farklı biçimdeki hata gövdesi bekleme bilgisini düşürmez. Başarılı silme makbuzu için mevcut 4096 bayt ve şema doğrulaması korunur.
+- Genel backend paketi 349 geçti, PostgreSQL gerektiren 13 atlandı. Son ek büyük hata gövdesi testleriyle silme paketi 27/27 geçti. Ruff I001/SIM117 dahil temiz.
+- Sıradaki açık kontrol: cihaz saati ileri/geri değiştiğinde kalıcı bekleme dayanıklılığı. Canlı mobil silme ucu dağıtımı ve silinebilir sohbetle uçtan uca kabul ayrıca açık.
+
+
+### 3 Aralık — silme beklemesinde cihaz saati değişimi
+- Bekleme, özel hesap özeti anahtarı altında süre + monoton başlangıç + cihaz açılış kimliği ile kalıcılaştırılır. Aynı açılışta uygulama yeniden açılsa veya saat ileri/geri alınsa da kalan süre monoton sayaçtan hesaplanır. Kayıt yazma aşamasındaki saat farkı yarışı, doğrudan süre kaydıyla kapatıldı.
+- Cihaz yeniden başlarsa veya monoton sayaç geri giderse kayıtlı süre yeniden başlatılır. Duvar saatine güvenilerek erken silme isteği gönderilmez. Açılış kimliği okunamazsa süreç kimliği kullanılır; bu durumda uygulama süreci yeniden başladığında da ek bekleme oluşabilir.
+- Süresi dolduğu gözlenen kayıt sıfır olarak kalıcılaştırılır ve sonraki yeniden başlatma bu kaydı canlandırmaz. Eski yalnız tarihli kayıtların süresi güvenilir bilinmediği için bir kez en çok 24 saatlik koruma uygulanır. Her yeniden başlatma beklemeyi uzatabilir; güvenilir sunucu saati olmadan kapalı geçen süre garantisi verilmez.
+- Doğrulama: son kaynaklarla 1051 JVM ve 9 hedefli cihaz testi geçti. Saat ileri/geri alma, süreç yeniden açılışı, cihaz yeniden başlatma, eski kayıt geçişi ve monoton sayaç gerilemesi kontrollü saatlerle gerçek Android depolaması üzerinde doğrulandı. Tabletin gerçek saati veya gerçek sohbetleri değiştirilmedi.
+- Canlı mobil silme yayını, silinebilir sohbetle uçtan uca kabul ve PostgreSQL yarış testleri ayrıca açık.

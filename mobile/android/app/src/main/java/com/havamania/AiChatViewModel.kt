@@ -28,6 +28,10 @@ enum class AssistantRequestState { IDLE, LOADING, SUCCESS, ERROR }
 class AiChatViewModel(application: Application) : AndroidViewModel(application) {
     private val assistantRepository = AiAssistantRepository()
     var currentConversationId: String = java.util.UUID.randomUUID().toString()
+        set(value) {
+            field = value
+            conversationDeletion.watch(currentUid, value)
+        }
 
     private val auth = FirebaseAuth.getInstance()
     private val currentUid: String get() = auth.currentUser?.uid ?: "legacy"
@@ -73,6 +77,14 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
     private val database = WeatherDatabase.getDatabase(application)
     private val dao = database.weatherDao()
     private val accountTasks = AccountTaskScope(viewModelScope) { currentUid }
+    private val conversationDeletion = AssistantConversationDeletionObserver(viewModelScope,
+        { currentUid }, { currentConversationId }, dao::observeSavedConversationDeletion,
+        onDeleted = ::resetChat, onError = { clearPhotos() })
+
+    private suspend fun ensureConversationAvailable(owner: String, conversation: String) =
+        ensureAssistantConversationAvailable(owner, conversation, { currentUid }, { currentConversationId },
+            { dao.observeSavedConversationDeletion(owner, conversation).first() }, ::resetChat)
+
 
     private val _messages = MutableStateFlow<List<AltikodChatMessage>>(emptyList())
     val messages: StateFlow<List<AltikodChatMessage>> = _messages.asStateFlow()
@@ -140,10 +152,14 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
     internal suspend fun readHistoryPhoto(id: String, variant: String, token: String): ByteArray {
         if (token != photoSelectionToken()) throw kotlinx.coroutines.CancellationException("Photo session changed")
         if (currentUid == "legacy") throw AssistantPhotoReadFailure(PhotoReadProblem.BLOCKED, "Fotoğrafları açmak için giriş yapın.")
+        val owner = currentUid
+        val conversation = currentConversationId
+        ensureConversationAvailable(owner, conversation)
         val canonical = canonicalPhotoId(id) ?: throw AssistantPhotoReadFailure(PhotoReadProblem.NOT_FOUND, "Fotoğraf kaydı geçerli değil.")
         if (canonical in unavailableHistoryPhotos) throw AssistantPhotoReadFailure(PhotoReadProblem.NOT_FOUND, "Fotoğraf artık kullanılamıyor.")
         try {
-            val bytes = assistantRepository.readHistoryPhoto(canonical, variant, currentUid)
+            val bytes = assistantRepository.readHistoryPhoto(canonical, variant, owner)
+            ensureConversationAvailable(owner, conversation)
             if (token != photoSelectionToken()) throw kotlinx.coroutines.CancellationException("Photo session changed")
             return bytes
         } catch (error: AssistantPhotoReadFailure) {
@@ -161,8 +177,9 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         historyPhotoRecovery = HistoryPhotoRecovery.LOADING
         historyPhotoJob = accountTasks.launch { owner ->
             try {
+                ensureConversationAvailable(owner, conversation)
                 val photos = assistantRepository.listHistoryPhotos(conversation, owner)
-                ensureOwner(owner)
+                ensureConversationAvailable(owner, conversation)
                 if (token == photoSelectionToken() && conversation == currentConversationId) {
                     _messages.value = recoverHistoryPhotoIds(_messages.value, photos)
                     historyPhotoRecovery = HistoryPhotoRecovery.DONE
@@ -284,6 +301,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
+        conversationDeletion.reset()
         clearPhotos()
         super.onCleared()
         auth.removeAuthStateListener(authListener)
@@ -440,14 +458,15 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                 } + if (isRetry) emptyList() else listOf(userMessage)
             },
             operation = { owner ->
-                assistantPromptReply(userPrompt, hasAttachments = hasPhotos) {
+                ensureConversationAvailable(owner, conversationId)
+                val reply = assistantPromptReply(userPrompt, hasAttachments = hasPhotos) {
                         val attachmentIds = uploadAssistantPhotoBatch(userMessage.photoCount,
                             (_messages.value.firstOrNull { it.id == userMessage.id } ?: userMessage).attachmentIds,
                             pendingPhotos[userMessage.id].orEmpty(),
                             upload = { photo ->
-                                ensureOwner(owner)
+                                ensureConversationAvailable(owner, conversationId)
                                 val id = assistantRepository.uploadPhoto(photo.bytes, owner)
-                                ensureOwner(owner)
+                                ensureConversationAvailable(owner, conversationId)
                                 id
                             },
                             onUploaded = { photo, ids ->
@@ -459,7 +478,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                         val preferences = ThemeManager.getPersonalizationSnapshot(getApplication<Application>(), owner).first()
                         val personalized = preferences.personalizationEnabled
                         val interests = preferences.selectedInterests.sorted().take(20).map { it.take(50) }
-                        ensureOwner(owner)
+                        ensureConversationAvailable(owner, conversationId)
                         val context = assistantClientContext(contextCity,
                             _weatherData.value, _activeTravels.value, personalized, owner = owner)
                         when (val result = assistantRepository.getAssistantResponse(userPrompt, conversationId, userMessage.id,
@@ -499,6 +518,8 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                             else -> throw Exception("Asistan şu anda yanıt veremiyor.")
                         }
                 }
+                ensureConversationAvailable(owner, conversationId)
+                reply
             },
             onSuccess = { reply ->
                 _messages.value = _messages.value + AltikodChatMessage(text = reply, isUser = false,
@@ -540,6 +561,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun resetChat() {
+        lastRequestId = null
         tripQuestionError = null
         clearPhotos()
         draft = ""

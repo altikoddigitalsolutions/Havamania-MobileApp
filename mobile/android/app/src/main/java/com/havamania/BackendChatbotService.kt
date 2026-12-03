@@ -53,7 +53,14 @@ data class AssistantHistoryPhoto(val attachment_id: String, val message_id: Stri
 @Serializable
 data class AssistantConversationPhotos(val conversation_id: String, val photos: List<AssistantHistoryPhoto>)
 
+@Serializable
+data class AssistantConversationDeleteReceipt(val deleted_conversations: Int, val deleted_photos: Int)
+
 interface BackendChatbotService : BackendFcmService {
+    @POST("v1/chatbot/delete-conversation")
+    suspend fun deleteConversation(@Header("Authorization") authorization: String,
+        @Body request: AssistantPhotoListRequest): Response<AssistantConversationDeleteReceipt>
+
     @retrofit2.http.Streaming
     @POST("v1/chatbot/photo")
     suspend fun readPhoto(@Header("Authorization") authorization: String,

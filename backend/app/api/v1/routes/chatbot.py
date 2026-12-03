@@ -300,6 +300,13 @@ def _ask(
         if _deletion_pending(db, user_id, lock=True):
             chatbot_usage_service.finish_request(db, reservation, success=False)
             return _deletion_response()
+        # Conversation deletion may have completed between quota reservation and this
+        # lock. Do not resend the pre-deletion body held in this request's memory.
+        replay = db.get(ChatbotRequest, reservation, populate_existing=True)
+        if replay is not None and replay.replay_until == 0:
+            chatbot_usage_service.finish_request(db, reservation, success=False)
+            return JSONResponse(status_code=409, content={
+                "error": "request_expired", "message": "Bu sohbet silinmiş. Yeni bir sohbet başlatın."})
         # Re-read after quota commit: a withdrawal must not use an earlier ORM snapshot.
         assistant_doc, health_doc = assistant_consent.current_documents()
         consent = assistant_consent.consent_state(db, current_user.id)

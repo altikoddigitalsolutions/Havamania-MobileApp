@@ -212,6 +212,8 @@ class AccountDeletionManager private constructor(private val app: Application) {
                 .remove("health_revision_$uid").commit())
         }
         withContext(Dispatchers.IO) { FcmTokenQueue.clearAccount(app) }
+        HistoryDeletionWorker.cancel(app, uid)
+        AndroidHistoryDeletionRetryStorage(app).clear(uid)
         WorkManager.getInstance(app).cancelUniqueWork("travel_notifications_daily").await()
         WorkManager.getInstance(app).cancelUniqueWork("WeatherDailyUpdateWork").await()
         val firestore = FirebaseFirestore.getInstance()

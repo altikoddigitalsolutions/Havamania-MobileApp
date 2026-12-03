@@ -71,11 +71,9 @@ fun AiHistoryScreen(
             if (deleting || deleteError != null || pendingCount > 0 || uploadError != null || syncFailed) {
                 AiHistoryNoticePanel {
                     if (deleting) {
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
-                        Text("Silme onayı bekleniyor…", color = themeColors.textPrimary)
+                        AiHistoryDeletionNotice(true, null, viewModel::retryDeletion)
                     } else if (deleteError != null) {
-                        Text(deleteError.orEmpty(), color = themeColors.textPrimary)
-                        TextButton(onClick = viewModel::retryDeletion) { Text("Tekrar dene") }
+                        AiHistoryDeletionNotice(false, deleteError, viewModel::retryDeletion)
                     } else if (pendingCount > 0 || uploadError != null) {
                         Text(uploadError ?: "$pendingCount sohbet için sunucu onayı bekleniyor.", color = themeColors.textPrimary)
                         TextButton(enabled = !uploading, onClick = viewModel::retryPendingUploads) {
@@ -274,4 +272,16 @@ private fun AiHistoryEmptyState(confirmedEmpty: Boolean) {
             "Hesabındaki sohbetler senkronizasyon tamamlandığında burada görünür."
         }
     )
+}
+
+
+@Composable
+internal fun AiHistoryDeletionNotice(deleting: Boolean, error: String?, onRetry: () -> Unit) {
+    if (deleting) {
+        LinearProgressIndicator(Modifier.fillMaxWidth())
+        Text("Silme onayı bekleniyor…", color = HavamaniaTheme.colors.textPrimary)
+    } else if (error != null) {
+        Text(error, color = HavamaniaTheme.colors.textPrimary)
+        TextButton(onClick = onRetry) { Text("Tekrar dene") }
+    }
 }

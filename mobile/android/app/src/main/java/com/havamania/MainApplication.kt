@@ -30,12 +30,23 @@ class MainApplication : Application() {
     var notificationOwner = auth.currentUser?.uid
     auth.addAuthStateListener { currentAuth ->
         val nextOwner = currentAuth.currentUser?.uid
+        val previousOwner = notificationOwner
         if (nextOwner != notificationOwner) {
             notificationOwner = nextOwner
             NotificationSessionEpoch.changed {
                 (getSystemService(android.content.Context.NOTIFICATION_SERVICE) as android.app.NotificationManager).cancelAll()
             }
         }
+        tokenQueueScope.launch {
+            try {
+                // A delayed logout callback must not cancel work for an account already signed in again.
+                if (previousOwner != null && previousOwner != nextOwner && auth.currentUser?.uid != previousOwner)
+                    HistoryDeletionWorker.cancel(this@MainApplication, previousOwner)
+                HistoryDeletionWorker.reconcile(this@MainApplication, nextOwner)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { android.util.Log.w("HistoryDeletion", "Background deletion recovery could not be scheduled") }
+        }
+        // A busy history mutation must not delay notification or token recovery.
         tokenQueueScope.launch {
             try {
                 // Release only interrupted reservations from an older app process. Do not replay stale payloads.

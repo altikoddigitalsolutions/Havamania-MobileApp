@@ -25,8 +25,6 @@ fun AiHistoryDetailScreen(
     val state by viewModel.detailState.collectAsStateWithLifecycle()
     val owner by viewModel.detailOwner.collectAsStateWithLifecycle()
     LaunchedEffect(itemId, owner) { viewModel.loadDetail(itemId) }
-    val item = (state as? AiHistoryDetailState.Ready)?.item
-    val themeColors = HavamaniaTheme.colors
 
     HavamaniaScreen(
         topBar = {
@@ -36,24 +34,33 @@ fun AiHistoryDetailScreen(
             )
         }
     ) { padding ->
-        if (item != null) {
-            AiHistoryDetailPhotoContent(item, owner, Modifier.padding(padding))
-        } else {
-            Column(modifier = Modifier.fillMaxSize().padding(padding).padding(24.dp),
-                horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center) {
-                when (state) {
-                    AiHistoryDetailState.Loading -> {
-                        CircularProgressIndicator()
-                        Text("Kayıt yükleniyor", color = themeColors.textPrimary)
-                    }
-                    AiHistoryDetailState.Failed -> {
-                        Text("Kayıt yüklenemedi. Bağlantını kontrol edip tekrar deneyebilirsin.", color = themeColors.textPrimary)
-                        TextButton(onClick = { viewModel.loadDetail(itemId) }) { Text("Tekrar dene") }
-                    }
-                    else -> Text("Kayıt bulunamadı", color = themeColors.textPrimary)
-                }
+        AiHistoryDetailBody(state, owner, itemId, { viewModel.loadDetail(itemId) }, Modifier.padding(padding)) { item, modifier ->
+            AiHistoryDetailPhotoContent(item, owner, modifier) { viewModel.ensureDetailAvailable(owner, itemId) }
+        }
+    }
+}
+
+@Composable
+internal fun AiHistoryDetailBody(state: AiHistoryDetailState, owner: String, itemId: String,
+    onRetry: () -> Unit, modifier: Modifier = Modifier,
+    photoContent: @Composable (AiHistoryEntity, Modifier) -> Unit) {
+    val themeColors = HavamaniaTheme.colors
+    val item = (state as? AiHistoryDetailState.Ready)?.item
+        ?.takeIf { it.userId == owner && it.id == itemId }
+    if (item != null) photoContent(item, modifier)
+    else Column(modifier.fillMaxSize().padding(24.dp),
+        horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center) {
+        when (state) {
+            AiHistoryDetailState.Loading, is AiHistoryDetailState.Ready -> {
+                CircularProgressIndicator()
+                Text("Kayıt yükleniyor", color = themeColors.textPrimary)
             }
+            AiHistoryDetailState.Failed -> {
+                Text("Kayıt yüklenemedi. Bağlantını kontrol edip tekrar deneyebilirsin.", color = themeColors.textPrimary)
+                TextButton(onClick = onRetry) { Text("Tekrar dene") }
+            }
+            AiHistoryDetailState.Missing -> Text("Kayıt bulunamadı", color = themeColors.textPrimary)
         }
     }
 }
@@ -101,7 +108,8 @@ internal fun AiHistoryDetailMessages(item: AiHistoryEntity, modifier: Modifier =
 
 /** Read-only photo access for saved history; never sends a model request or modifies the record. */
 @Composable
-private fun AiHistoryDetailPhotoContent(item: AiHistoryEntity, owner: String, modifier: Modifier) {
+private fun AiHistoryDetailPhotoContent(item: AiHistoryEntity, owner: String, modifier: Modifier,
+    ensureVisible: suspend () -> Unit) {
     key(owner, item.id) {
         val scope = rememberCoroutineScope()
         val repository = remember { AiAssistantRepository() }
@@ -128,7 +136,9 @@ private fun AiHistoryDetailPhotoContent(item: AiHistoryEntity, owner: String, mo
             if (blocked || item.messages.none { it.isUser && it.photoCount > 0 && it.attachmentIds.isEmpty() }) return@LaunchedEffect
             recovery = HistoryPhotoRecovery.LOADING
             try {
+                ensureVisible()
                 val photos = repository.listHistoryPhotos(item.id, owner)
+                ensureVisible()
                 recovered = recoverHistoryPhotoIds(item.messages, photos)
                 recovery = HistoryPhotoRecovery.DONE
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
@@ -143,7 +153,9 @@ private fun AiHistoryDetailPhotoContent(item: AiHistoryEntity, owner: String, mo
             if (id in unavailable) throw AssistantPhotoReadFailure(PhotoReadProblem.NOT_FOUND, "Fotoğraf artık kullanılamıyor.")
             val startGeneration = generation
             try {
+                ensureVisible()
                 val bytes = repository.readHistoryPhoto(id, variant, owner)
+                ensureVisible()
                 if (startGeneration != generation || blocked) throw kotlinx.coroutines.CancellationException("Photo access changed")
                 bytes
             } catch (error: AssistantPhotoReadFailure) {

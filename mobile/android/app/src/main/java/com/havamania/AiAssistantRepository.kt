@@ -77,6 +77,20 @@ class AiAssistantRepository(
         body.photos
     }
 
+    internal suspend fun deleteHistoryConversation(id: String, owner: String) = withContext(Dispatchers.IO) {
+        suspend fun checkOwner() {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid != owner)
+                throw CancellationException("Account changed")
+        }
+        deleteAssistantConversation(api, id, authorization = { refresh ->
+            checkOwner()
+            val user = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser ?: throw CancellationException("Account changed")
+            val token = user.getIdToken(refresh).await()?.token ?: throw IOException()
+            "Bearer $token"
+        }, checkOwner = { checkOwner() })
+    }
+
     suspend fun uploadPhoto(bytes: ByteArray, owner: String): String = withContext(Dispatchers.IO) {
         val user = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
             ?: throw TerminalAssistantException("Fotoğraf göndermek için giriş yapın.")

@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
@@ -24,13 +26,16 @@ class AiHistoryViewModel(application: Application) : AndroidViewModel(applicatio
     private val currentUid: String get() = auth.currentUser?.uid ?: "legacy"
     private val accountTasks = com.havamania.AccountTaskScope(viewModelScope) { currentUid }
     private val dao = WeatherDatabase.getDatabase(application).weatherDao()
-    private val detailLoader = AiHistoryDetailLoader(viewModelScope) { currentUid }
+    private val historyDeletion = historyDeletionProcessor(application, dao) { currentUid }
+    private val detailLoader = AiHistoryDetailLoader(viewModelScope, dao::observeHistoryDetailDeletion) { currentUid }
     internal val detailState = detailLoader.state
     private val _detailOwner = MutableStateFlow(currentUid)
     internal val detailOwner = _detailOwner.asStateFlow()
 
+    internal suspend fun ensureDetailAvailable(owner: String, id: String) = detailLoader.ensureAvailable(owner, id)
+
     fun loadDetail(id: String) {
-        detailLoader.load { owner ->
+        detailLoader.load(id) { owner ->
             readVisibleHistoryDetail(isDeleted = { dao.hasHistoryDeletion(owner, id) }) {
                 dao.getAiHistoryItem(id, owner) ?: if (owner == "legacy") null else {
                     val document = com.google.firebase.firestore.FirebaseFirestore.getInstance()
@@ -71,7 +76,35 @@ class AiHistoryViewModel(application: Application) : AndroidViewModel(applicatio
     val deleteError = _deleteError.asStateFlow()
     private var retryDelete: (() -> Unit)? = null
     private val deleteRunner = AssistantTaskRunner(viewModelScope, { currentUid }, { _deleting.value = it }, 30_000)
-    fun retryDeletion() { retryDelete?.invoke() }
+    private val deletionCompletion = HistoryDeletionCompletionTracker { currentUid }
+    private val deletionRecoveryCompletion = HistoryDeletionCompletionTracker { currentUid }
+    private var deletionCompletionJob: Job? = null
+    fun retryDeletion() { observeDeletionCompletions(); retryDelete?.invoke() }
+
+    private fun observeDeletionCompletions() {
+        deletionCompletionJob?.cancel()
+        deletionCompletionJob = accountTasks.launch { owner ->
+            try {
+                dao.observePendingHistoryDeletionIds(owner).combine(_deleting) { _, busy -> busy }
+                    .combine(_uploading) { busy, uploading -> busy || uploading }.collect { busy ->
+                    if (!busy) {
+                        deletionCompletion.reconcile(owner,
+                        isPending = { id -> dao.getHistoryDeletions(owner).any { it.recordId == id } },
+                        canComplete = { !_deleting.value && !_uploading.value }, onCompleted = {
+                            _deleteError.value = null
+                            retryDelete = null
+                            loadHistoryForUid(owner)
+                        })
+                        deletionRecoveryCompletion.reconcile(owner,
+                            isPending = { dao.getHistoryDeletions(owner).isNotEmpty() },
+                            canComplete = { !_deleting.value && !_uploading.value && _uploadError.value != null },
+                            onCompleted = { _uploadError.value = null; loadHistoryForUid(owner) })
+                    }
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { android.util.Log.w("HistoryDeletion", "Deletion status could not be refreshed") }
+        }
+    }
 
     private val _uploading = MutableStateFlow(false)
     val uploading = _uploading.asStateFlow()
@@ -82,15 +115,20 @@ class AiHistoryViewModel(application: Application) : AndroidViewModel(applicatio
     fun retryPendingUploads() {
         if (_deleting.value) return
         uploadRunner.start(
-            onStart = { _uploadError.value = null },
+            onStart = { _uploadError.value = null; deletionRecoveryCompletion.reset() },
             operation = { uid ->
                 mutationMutex.withLock {
-                    for (request in dao.getHistoryDeletions(uid)) {
+                    val requests = dao.getHistoryDeletions(uid)
+                    ensureHistoryOwner(uid)
+                    if (requests.isNotEmpty()) deletionRecoveryCompletion.begin(uid, "", accepted = true)
+                    for (request in requests) {
                         coroutineContext.ensureActive()
                         finishHistoryDeletion(uid, request.recordId)
                         // A confirmed full-history deletion also acknowledges the individual requests.
                         if (request.recordId.isEmpty()) break
                     }
+                    // From here onward failures belong to uploads, not background deletion recovery.
+                    deletionRecoveryCompletion.reset()
                     for (id in dao.getPendingAiHistoryIds(uid)) {
                         coroutineContext.ensureActive()
                         if (_deleting.value || uid != currentUid) break
@@ -104,7 +142,8 @@ class AiHistoryViewModel(application: Application) : AndroidViewModel(applicatio
             },
             onSuccess = {},
             onError = {
-                _uploadError.value = "Bekleyen kayıt veya silme işlemleri tamamlanamadı. Tekrar deneyebilirsin."
+                _uploadError.value = if (it is HistoryDeletionWaiting) it.message
+                    else "Bekleyen kayıt veya silme işlemleri tamamlanamadı. Tekrar deneyebilirsin."
                 loadHistory()
             }
         )
@@ -133,6 +172,8 @@ class AiHistoryViewModel(application: Application) : AndroidViewModel(applicatio
         uploadRunner.reset()
         _uploadError.value = null
         deleteRunner.reset()
+        deletionCompletion.reset()
+        deletionRecoveryCompletion.reset()
         saveController.reset()
         retryDelete = null
         _deleteError.value = null
@@ -145,6 +186,7 @@ class AiHistoryViewModel(application: Application) : AndroidViewModel(applicatio
         observeFirestoreHistory(newUid)
         loadHistoryForUid(newUid)
         retryPendingUploads()
+        observeDeletionCompletions()
     }
 
     private var historyListener: com.google.firebase.firestore.ListenerRegistration? = null
@@ -162,9 +204,12 @@ class AiHistoryViewModel(application: Application) : AndroidViewModel(applicatio
         historyListener?.remove()
         historyObservation = null
         detailLoader.reset()
+        deletionCompletionJob?.cancel()
         uploadRunner.reset()
         _uploadError.value = null
         deleteRunner.reset()
+        deletionCompletion.reset()
+        deletionRecoveryCompletion.reset()
         saveController.reset()
         retryDelete = null
         _deleteError.value = null
@@ -294,35 +339,7 @@ class AiHistoryViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    private suspend fun finishHistoryDeletion(uid: String, recordId: String) {
-        deleteHistoryWithAcknowledgement(
-            remoteDelete = {
-                ensureHistoryOwner(uid)
-                if (uid != "legacy") {
-                    val db = com.google.firebase.firestore.FirebaseFirestore.getInstance()
-                    val collection = db.collection("users").document(uid).collection("ai_history")
-                    if (recordId.isNotEmpty()) collection.document(recordId).delete().await()
-                    else {
-                        val snapshot = collection.get(com.google.firebase.firestore.Source.SERVER).await()
-                        for (chunk in snapshot.documents.chunked(400)) {
-                            ensureHistoryOwner(uid)
-                            dao.markRemoteHistoryForDeletion(uid, chunk.map { it.id })
-                            ensureHistoryOwner(uid)
-                            val batch = db.batch()
-                            chunk.forEach { batch.delete(it.reference) }
-                            batch.commit().await()
-                        }
-                    }
-                }
-            },
-            localDelete = {
-                historyMutex.withLock {
-                    ensureHistoryOwner(uid)
-                    dao.completeHistoryDeletion(uid, recordId)
-                }
-            }
-        )
-    }
+    private suspend fun finishHistoryDeletion(uid: String, recordId: String) = historyDeletion.finish(uid, recordId)
 
     fun deleteItem(id: String) = deleteHistory(id)
 
@@ -330,22 +347,31 @@ class AiHistoryViewModel(application: Application) : AndroidViewModel(applicatio
 
     private fun deleteHistory(id: String?, enqueue: Boolean = true) {
         val recordId = id.orEmpty()
+        val requestOwner = currentUid
         var needsEnqueue = enqueue
+        var completionTicket: HistoryDeletionCompletionTracker.Ticket? = null
         deleteRunner.start(
             onStart = {
+                completionTicket = deletionCompletion.begin(requestOwner, recordId, accepted = !needsEnqueue)
                 _deleteError.value = null
-                retryDelete = { deleteHistory(id, enqueue = needsEnqueue) }
+                retryDelete = { if (currentUid == requestOwner) deleteHistory(id, enqueue = needsEnqueue) }
                 clearEpoch++
                 historyListener?.remove()
                 historyListener = null
             },
             operation = { uid ->
+                if (uid != requestOwner) throw CancellationException("Deletion account changed")
                 val operationEpoch = clearEpoch
                 try {
                     mutationMutex.withLock {
                         if (needsEnqueue) {
+                            // Persist WorkManager first while holding the same lock used by its drain.
+                            // The worker cannot scan an empty queue before this Room write completes.
+                            HistoryDeletionWorker.schedule(getApplication(), uid)
+                            ensureHistoryOwner(uid)
                             dao.enqueueHistoryDeletion(uid, id)
                             needsEnqueue = false
+                            completionTicket?.let(deletionCompletion::accept)
                         }
                         // Another screen can finish a queued deletion while this error is still visible.
                         dao.finishQueuedHistoryDeletion(uid, recordId) {
@@ -361,7 +387,8 @@ class AiHistoryViewModel(application: Application) : AndroidViewModel(applicatio
             },
             onSuccess = { retryDelete = null },
             onError = {
-                _deleteError.value = "Silme işleminin tamamlandığı doğrulanamadı. Bağlantını kontrol edip tekrar deneyebilirsin."
+                _deleteError.value = if (it is HistoryDeletionWaiting) it.message
+                    else "Silme işleminin tamamlandığı doğrulanamadı. Bağlantını kontrol edip tekrar deneyebilirsin."
             }
         )
     }

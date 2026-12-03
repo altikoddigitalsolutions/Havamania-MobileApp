@@ -3,14 +3,19 @@ from threading import BoundedSemaphore
 
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse, Response
-from sqlalchemy import select
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
 from app.api.v1.routes.chatbot import _deletion_pending
 from app.db.session import get_db
 from app.dependencies.auth import get_current_user
+from app.models.chatbot_request import ChatbotRequest
 from app.models.user import User
 from app.services.assistant_consent import consent_state
+from app.services.assistant_conversation_delete import (
+    ConversationDeleteRequest,
+    assistant_conversation_delete_client,
+)
 from app.services.assistant_photo_read import (
     PhotoListRequest,
     PhotoReadRequest,
@@ -67,3 +72,31 @@ def read_photo(payload: PhotoReadRequest, user: User = Depends(get_current_user)
 @router.post("/photos")
 def list_photos(payload: PhotoListRequest, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     return _run(payload, user, db, True)
+
+
+@router.post("/delete-conversation")
+def delete_conversation(payload: ConversationDeleteRequest,
+                        user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    # Deleting one's own data must remain available after assistant consent withdrawal.
+    # Share the ask/account-deletion user lock so an in-flight reply cannot refill the cache.
+    owner = user.id
+    try:
+        if _deletion_pending(db, owner, lock=True):
+            raise BridgeError(409, "account_deletion_pending", "Hesap silme işlemi devam ediyor.")
+        result = assistant_conversation_delete_client.delete(owner, payload.conversation_id)
+        conversation = str(payload.conversation_id)
+        db.execute(update(ChatbotRequest).where(
+            ChatbotRequest.user_id == owner,
+            or_(ChatbotRequest.platform_payload["conversation_id"].as_string() == conversation,
+                ChatbotRequest.cached_reply["conversation_id"].as_string() == conversation),
+        ).values(platform_payload=None, cached_reply=None, replay_until=0)
+            .execution_options(synchronize_session=False))
+        db.commit()
+        return JSONResponse(result.model_dump(), headers=_HEADERS)
+    except BridgeError as error:
+        db.rollback()
+        headers = dict(_HEADERS)
+        if error.retry_after:
+            headers["Retry-After"] = error.retry_after
+        return JSONResponse(status_code=error.status,
+                            content={"error": error.code, "message": error.message}, headers=headers)

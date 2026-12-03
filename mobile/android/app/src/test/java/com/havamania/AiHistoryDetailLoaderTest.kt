@@ -72,4 +72,66 @@ class AiHistoryDetailLoaderTest {
         yield()
         assertEquals(AiHistoryDetailState.Loading, loader.state.value)
     }
+
+    @Test fun deletionAfterReadyRemovesTheCachedDetail() = runBlocking {
+        val removed = kotlinx.coroutines.flow.MutableStateFlow(false)
+        val loader = AiHistoryDetailLoader(this, { _, _ -> removed }) { "A" }
+        try {
+            loader.load("record") { AiHistoryEntity(id = "record", userId = "A") }; yield()
+            assertTrue(loader.state.value is AiHistoryDetailState.Ready)
+            removed.value = true; yield()
+            assertEquals(AiHistoryDetailState.Missing, loader.state.value)
+        } finally { loader.reset() }
+    }
+    @Test fun deletionCancelsReadAndRejectsItsLateNonCooperativeResult() = runBlocking {
+        val removed = kotlinx.coroutines.flow.MutableStateFlow(false)
+        val result = CompletableDeferred<AiHistoryEntity?>()
+        val loader = AiHistoryDetailLoader(this, { _, _ -> removed }) { "A" }
+        try {
+            loader.load("record") { withContext(NonCancellable) { result.await() } }; yield()
+            removed.value = true; yield()
+            assertEquals(AiHistoryDetailState.Missing, loader.state.value)
+            result.complete(AiHistoryEntity(id = "record", userId = "A")); yield(); yield()
+            assertEquals(AiHistoryDetailState.Missing, loader.state.value)
+        } finally { result.complete(null); loader.reset() }
+    }
+    @Test fun oldDeletionCannotReplaceTheNewDetail() = runBlocking {
+        val old = kotlinx.coroutines.flow.MutableStateFlow(false)
+        val next = kotlinx.coroutines.flow.MutableStateFlow(false)
+        val loader = AiHistoryDetailLoader(this, { _, id -> if (id == "old") old else next }) { "A" }
+        try {
+            loader.load("old") { AiHistoryEntity(id = "old", userId = "A") }; yield()
+            loader.load("new") { AiHistoryEntity(id = "new", userId = "A") }; yield()
+            old.value = true; yield()
+            assertEquals("new", (loader.state.value as AiHistoryDetailState.Ready).item.id)
+        } finally { loader.reset() }
+    }
+    @Test fun deletionReadFailureHidesDetailAndRetryCanRecover() = runBlocking {
+        var broken = true
+        val removed = kotlinx.coroutines.flow.MutableStateFlow(false)
+        val loader = AiHistoryDetailLoader(this, { _, _ ->
+            if (broken) kotlinx.coroutines.flow.flow { throw java.io.IOException("private SQL") } else removed
+        }) { "A" }
+        try {
+            loader.load("record") { AiHistoryEntity(id = "record", userId = "A") }; yield()
+            assertEquals(AiHistoryDetailState.Failed, loader.state.value)
+            broken = false
+            loader.load("record") { AiHistoryEntity(id = "record", userId = "A") }; yield()
+            assertTrue(loader.state.value is AiHistoryDetailState.Ready)
+        } finally { loader.reset() }
+    }
+    @Test fun photoReadGuardRejectsDeletedOrChangedAccount() = runBlocking {
+        var owner = "A"
+        val removed = kotlinx.coroutines.flow.MutableStateFlow(false)
+        val loader = AiHistoryDetailLoader(this, { _, _ -> removed }) { owner }
+        try {
+            loader.load("record") { AiHistoryEntity(id = "record", userId = "A") }; yield()
+            loader.ensureAvailable("A", "record")
+            owner = "B"
+            assertTrue(runCatching { loader.ensureAvailable("A", "record") }.exceptionOrNull() is CancellationException)
+            owner = "A"; removed.value = true
+            assertTrue(runCatching { loader.ensureAvailable("A", "record") }.exceptionOrNull() is CancellationException)
+            assertEquals(AiHistoryDetailState.Missing, loader.state.value)
+        } finally { loader.reset() }
+    }
 }

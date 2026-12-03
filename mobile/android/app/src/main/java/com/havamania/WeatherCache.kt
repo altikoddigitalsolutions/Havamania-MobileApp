@@ -392,8 +392,24 @@ interface WeatherDao {
     @Query("UPDATE ai_history SET pendingUpload = 0 WHERE userId = :uid AND (:id IS NULL OR id = :id)")
     suspend fun stopAiHistoryUpload(uid: String, id: String?)
 
+    /** A bulk history deletion covers saved rows, not every new, unsaved chat UUID. */
+    @Query("""
+        SELECT EXISTS(SELECT 1 FROM ai_history_deletions d WHERE d.userId = :uid AND (
+            d.recordId = :id OR (d.recordId = '' AND EXISTS(
+                SELECT 1 FROM ai_history h WHERE h.userId = :uid AND h.id = :id
+            ))
+        ))
+    """)
+    fun observeSavedConversationDeletion(uid: String, id: String): kotlinx.coroutines.flow.Flow<Boolean>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM ai_history_deletions WHERE userId = :uid AND (recordId = '' OR recordId = :id))")
+    fun observeHistoryDetailDeletion(uid: String, id: String): kotlinx.coroutines.flow.Flow<Boolean>
+
     @Query("SELECT EXISTS(SELECT 1 FROM ai_history_deletions WHERE userId = :uid AND (recordId = '' OR recordId = :id))")
     suspend fun hasHistoryDeletion(uid: String, id: String): Boolean
+
+    @Query("SELECT recordId FROM ai_history_deletions WHERE userId = :uid AND completed = 0 ORDER BY recordId")
+    fun observePendingHistoryDeletionIds(uid: String): kotlinx.coroutines.flow.Flow<List<String>>
 
     @Query("SELECT * FROM ai_history_deletions WHERE userId = :uid AND completed = 0 ORDER BY recordId")
     suspend fun getHistoryDeletions(uid: String): List<HistoryDeletionRequest>
@@ -403,6 +419,16 @@ interface WeatherDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertHistoryDeletionBatchRaw(requests: List<HistoryDeletionRequest>)
+
+    @Query("SELECT id FROM ai_history WHERE userId = :uid")
+    suspend fun getAllAiHistoryIds(uid: String): List<String>
+
+    /** Freeze every known bulk target before the first remote mutation. */
+    @Transaction
+    suspend fun enqueueHistoryDeletionBatch(uid: String, ids: List<String>) {
+        if (isDeletedAccountHash(accountOwnerHash(uid))) return
+        insertHistoryDeletionBatchRaw(ids.filter { it.isNotEmpty() }.distinct().map { HistoryDeletionRequest(uid, it) })
+    }
 
     @Transaction
     suspend fun markRemoteHistoryForDeletion(uid: String, ids: List<String>) {
