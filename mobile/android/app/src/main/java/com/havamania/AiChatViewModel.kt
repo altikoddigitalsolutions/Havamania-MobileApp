@@ -25,7 +25,8 @@ import java.time.LocalDate
 enum class AssistantRequestState { IDLE, LOADING, SUCCESS, ERROR }
 
 
-class AiChatViewModel(application: Application) : AndroidViewModel(application) {
+class AiChatViewModel internal constructor(application: Application, private val auth: FirebaseAuth) : AndroidViewModel(application) {
+    constructor(application: Application) : this(application, FirebaseAuth.getInstance())
     private val assistantRepository = AiAssistantRepository()
     var currentConversationId: String = java.util.UUID.randomUUID().toString()
         set(value) {
@@ -33,8 +34,9 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
             conversationDeletion.watch(currentUid, value)
         }
 
-    private val auth = FirebaseAuth.getInstance()
     private val currentUid: String get() = auth.currentUser?.uid ?: "legacy"
+    private val _activeOwner = MutableStateFlow(currentUid)
+    internal val activeOwner = _activeOwner.asStateFlow()
     internal val assistantConsent = AssistantConsentController(viewModelScope, { currentUid })
     private val pendingMessages = AssistantPendingMessages()
     var tripQuestionError by mutableStateOf<String?>(null)
@@ -104,7 +106,6 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         _isLoading.value = busy
         _isSending.value = busy
     }, timeoutMillis = 210_000)
-    var lastRequestId: String? = null
 
     private val _config = MutableStateFlow<AltikodBotConfig?>(null)
     val config: StateFlow<AltikodBotConfig?> = _config.asStateFlow()
@@ -124,10 +125,6 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
     var contextCity: String? = null
     var heavyContextSentFor: String? = null
 
-    var userAboutMe: String = ""
-    var userInterests: Set<String> = emptySet()
-    var assistantTone: AssistantTone = AssistantTone.DENGELI
-    var language: String = "TR"
 
     private var weatherJob: Job? = null
     private var fetchJob: Job? = null
@@ -141,6 +138,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
     var photosEnabled by mutableStateOf(true)
         private set
     private var photoJob: Job? = null
+    private val photoSessionId = java.util.UUID.randomUUID().toString()
     private var photoGeneration = 0L
     var messagePhotos by mutableStateOf<Map<String, List<AssistantPhoto>>>(emptyMap())
         private set
@@ -194,6 +192,8 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    internal var photoAccessBlocked by mutableStateOf(false)
+        private set
     private val pendingPhotos = mutableMapOf<String, List<AssistantPhoto>>()
 
     private fun clearPhotos() {
@@ -215,11 +215,11 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         photoError = "Fotoğraf seçici açılamadı. Lütfen daha sonra tekrar deneyin."
     }
 
-    fun photoSelectionToken(): String = "$currentUid:$photoGeneration"
+    fun photoSelectionToken(): String = "$currentUid:$photoSessionId:$photoGeneration"
 
     fun addPhotos(uris: List<android.net.Uri>, selectionToken: String = photoSelectionToken()) {
         if (selectionToken != photoSelectionToken()) return
-        if (_isSending.value || preparingPhotos || !photosEnabled || assistantConsent.state.value.visible) return
+        if (_isSending.value || preparingPhotos || photoAccessBlocked || !photosEnabled || assistantConsent.state.value.visible) return
         val available = ASSISTANT_MAX_PHOTOS - selectedPhotos.size
         if (available <= 0) { photoError = "Bir mesaja en fazla 4 fotoğraf ekleyebilirsin."; return }
         if (uris.isEmpty()) return
@@ -230,11 +230,13 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         photoJob = viewModelScope.launch {
             try {
                 val prepared = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    if (AndroidAssistantWithdrawalStore().photoBlocked(owner)) throw kotlinx.coroutines.CancellationException("Photo permission changed")
                     uris.take(available).map { uri ->
                         kotlinx.coroutines.currentCoroutineContext().ensureActive()
                         prepareAssistantPhoto(getApplication<Application>().contentResolver, uri)
                     }
                 }
+                if (AndroidAssistantWithdrawalStore().photoBlocked(owner)) throw kotlinx.coroutines.CancellationException("Photo permission changed")
                 if (owner == currentUid && epoch == photoGeneration) {
                     selectedPhotos = selectedPhotos + prepared
                     if (uris.size > available) photoError = "Bir mesaja en fazla 4 fotoğraf ekleyebilirsin."
@@ -265,13 +267,11 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         draft = text
     }
 
-    private val authListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
-        val user = firebaseAuth.currentUser
-        val newUid = user?.uid ?: "legacy"
+    private val sessionChanges = AssistantSessionChanges(currentUid) { newUid ->
+        _activeOwner.value = newUid
         accountTasks.reset()
         assistantConsent.reset()
         pendingMessages.clear()
-        if (newUid != "legacy") assistantConsent.load()
         requestRunner.reset()
         fetchJob?.cancel()
         _isLoading.value = false
@@ -280,22 +280,33 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         draft = ""
         clearPhotos()
         photosEnabled = true
+        photoAccessBlocked = false
         _activeTravels.value = emptyList()
         tripQuestionError = null
-        userAboutMe = ""
-        userInterests = emptySet()
         _messages.value = emptyList()
         _weatherData.value = null
         _weatherUiState.value = WeatherUiState.Loading
         currentConversationId = java.util.UUID.randomUUID().toString()
         contextCity = null
         heavyContextSentFor = null
+        startSession(newUid)
+    }
 
+    private val authListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+        sessionChanges.update(firebaseAuth.currentUser?.uid ?: "legacy")
+    }
+
+    private fun startSession(owner: String) {
+        conversationDeletion.watch(owner, currentConversationId)
+        observePhotoPrivacy()
+        if (owner != "legacy") assistantConsent.load()
         loadActiveTravels()
         observeWeatherState()
     }
 
     init {
+        // Bootstrap explicitly; the initial unchanged Auth callback must not erase user work.
+        startSession(currentUid)
         auth.addAuthStateListener(authListener)
         loadConfig()
     }
@@ -317,6 +328,26 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
             context[kotlinx.coroutines.Job]?.ensureActive()
         }
         if (owner != currentUid) throw kotlinx.coroutines.CancellationException("Account changed")
+    }
+
+    private fun observePhotoPrivacy() {
+        accountTasks.launch { owner ->
+            if (owner == "legacy") { photoAccessBlocked = false; return@launch }
+            var previous: AssistantPhotoPrivacy? = null
+            assistantPhotoPrivacyChanges(getApplication<Application>(), owner).collect { state ->
+                ensureOwner(owner)
+                val changed = previous?.let { it.revision != state.revision } == true
+                previous = state
+                assistantConsent.onPhotoPrivacy(owner, state)
+                photoAccessBlocked = state.blocked
+                if (state.blocked || changed) {
+                    pendingMessages.clear()
+                    clearPhotos()
+                    requestRunner.reset()
+                    if (_requestState.value == AssistantRequestState.LOADING) _requestState.value = AssistantRequestState.IDLE
+                }
+            }
+        }
     }
 
     private fun loadActiveTravels() {
@@ -412,9 +443,9 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         return sendMessage(question, tripId = id)
     }
 
-    fun sendRecommendation(prompt: String, context: String?): Boolean {
+    fun sendRecommendation(prompt: String): Boolean {
         if (pendingMessages.hasPending || assistantConsent.state.value.visible) return false
-        return sendMessage(prompt, systemContext = context)
+        return sendMessage(prompt)
     }
 
     fun sendMessage(userPrompt: String, systemContext: String? = null, isRetry: Boolean = false,
@@ -429,6 +460,10 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         }
         if (isRetry && _messages.value.any { it.retryRequestId == retryRequestId &&
                 (it.retryNotBefore ?: 0L) > System.currentTimeMillis() }) return false
+        if (photoAccessBlocked && (!isLocalAssistantPrompt(userPrompt) || selectedPhotos.isNotEmpty() || retryMessage?.photoCount?.let { it > 0 } == true)) {
+            assistantConsent.load(showLoading = true)
+            return false
+        }
         val originalMessage = assistantMessageForSend(_messages.value, userPrompt, isRetry, retryRequestId)
             ?: return false
         val intentVersion = pendingMessages.beginAcceptedSend()
@@ -448,6 +483,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
             messagePhotos = retainAssistantPreviews(messagePhotos, userMessage.id, selectedPhotos)
         }
         val conversationId = currentConversationId
+        val photoRequestToken = photoSelectionToken()
         var platformReply: AssistantResult.Success? = null
         return requestRunner.start(
             onStart = {
@@ -469,28 +505,35 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                                 ensureConversationAvailable(owner, conversationId)
                                 id
                             },
+                            checkAccess = {
+                                ensureConversationAvailable(owner, conversationId)
+                                if (photoRequestToken != photoSelectionToken()) throw kotlinx.coroutines.CancellationException("Photo session changed")
+                                val blocked = AndroidAssistantWithdrawalStore().photoBlocked(owner)
+                                ensureConversationAvailable(owner, conversationId)
+                                if (blocked || photoRequestToken != photoSelectionToken()) throw kotlinx.coroutines.CancellationException("Photo access changed")
+                            },
                             onUploaded = { photo, ids ->
                                 _messages.value = _messages.value.map { if (it.id == userMessage.id) it.copy(attachmentIds = ids) else it }
                                 pendingPhotos[userMessage.id] = pendingPhotos[userMessage.id].orEmpty().filterNot { it.id == photo.id }
                             })
                         pendingPhotos.remove(userMessage.id)
 
-                        val preferences = ThemeManager.getPersonalizationSnapshot(getApplication<Application>(), owner).first()
+                        val preferences = ThemeManager.getAssistantPreferences(getApplication<Application>(), owner).first()
                         val personalized = preferences.personalizationEnabled
-                        val interests = preferences.selectedInterests.sorted().take(20).map { it.take(50) }
+                        val interests = preferences.interests
                         ensureConversationAvailable(owner, conversationId)
                         val context = assistantClientContext(contextCity,
                             _weatherData.value, _activeTravels.value, personalized, owner = owner)
                         when (val result = assistantRepository.getAssistantResponse(userPrompt, conversationId, userMessage.id,
                             assistantConsent.state.value.document ?: throw AssistantConsentRequiredException(),
-                            assistantTone.platformTone(), personalized, interests, context, attachmentIds)) {
+                            preferences.tone.platformTone(), personalized, interests, context, attachmentIds)) {
                             is AssistantResult.ConsentRequired -> throw AssistantConsentRequiredException()
                             is AssistantResult.RequestInProgress -> throw Exception(
                                 "İsteğiniz hâlâ işleniyor. Biraz sonra aynı isteği tekrar kontrol edebilirsiniz.")
                             is AssistantResult.AccountDeleted -> throw TerminalAssistantException(
                                 "Bu hesap için asistan erişimi silme nedeniyle kapalı.")
                             is AssistantResult.RequestConflict -> throw TerminalAssistantException(
-                                "İstek içeriği veya kimliği doğrulanamadı. Yeni bir mesaj gönderebilirsiniz.")
+                                "Bu mesajın bağlamı, tercihleri veya izinleri değişmiş. Güncel bilgilerle yeni bir mesaj gönderin.")
                             is AssistantResult.AccountDeletionPending -> throw TerminalAssistantException(
                                 "Hesap silme işlemi devam ediyor. Bu hesapla asistana yeni mesaj gönderilemez.")
                             is AssistantResult.DailyLimit -> throw TerminalAssistantException(
@@ -561,7 +604,6 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun resetChat() {
-        lastRequestId = null
         tripQuestionError = null
         clearPhotos()
         draft = ""
@@ -575,6 +617,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
     fun loadConversation(conversationId: String) {
         // The route effect runs again on recreation, while this conversation stays in the ViewModel.
         if (currentConversationId == conversationId || loadingHistoryId == conversationId) return
+        draft = ""
         tripQuestionError = null
         pendingMessages.clear()
         clearPhotos()

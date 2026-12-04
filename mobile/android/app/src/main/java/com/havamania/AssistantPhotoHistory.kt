@@ -39,4 +39,6 @@ internal data class AssistantPhotoAccess(val key: String,
     val read: suspend (String, String) -> ByteArray,
     val recovery: HistoryPhotoRecovery,
     val recover: () -> Unit,
-    val openPermissions: () -> Unit)
+    val openPermissions: () -> Unit,
+    val owner: String? = null,
+    val locallyBlocked: Boolean = false)

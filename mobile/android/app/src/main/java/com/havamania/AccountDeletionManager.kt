@@ -209,7 +209,7 @@ class AccountDeletionManager private constructor(private val app: Application) {
         withContext(Dispatchers.IO) {
             check(app.getSharedPreferences("assistant_local_privacy", Context.MODE_PRIVATE)
                 .edit().remove("withdraw_pending_$uid").remove("health_blocked_$uid")
-                .remove("health_revision_$uid").commit())
+                .remove("health_revision_$uid").remove("photo_blocked_$uid").remove("photo_revision_$uid").commit())
         }
         withContext(Dispatchers.IO) { FcmTokenQueue.clearAccount(app) }
         HistoryDeletionWorker.cancel(app, uid)

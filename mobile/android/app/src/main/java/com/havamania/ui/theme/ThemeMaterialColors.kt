@@ -55,3 +55,16 @@ internal fun materialColorsFor(colors: HavamaniaColors): ColorScheme {
         surfaceContainer = surface, surfaceContainerHigh = container, surfaceContainerHighest = container
     )
 }
+/** Dialog text actions and controls sit on the surface, rather than the page background. */
+internal fun dialogMaterialColorsFor(colors: HavamaniaColors): ColorScheme {
+    val primary = themeActionColor(colors.accent, colors.surface)
+    val secondary = themeActionColor(colors.info, colors.surface)
+    val tertiary = themeActionColor(colors.success, colors.surface)
+    val error = themeActionColor(colors.error, colors.surface)
+    return materialColorsFor(colors).copy(
+        primary = primary, onPrimary = themeFillContentColor(primary, colors.onAccent),
+        secondary = secondary, onSecondary = themeFillContentColor(secondary, colors.onAccent),
+        tertiary = tertiary, onTertiary = themeFillContentColor(tertiary, colors.onAccent),
+        error = error, onError = themeFillContentColor(error, colors.onAccent)
+    )
+}

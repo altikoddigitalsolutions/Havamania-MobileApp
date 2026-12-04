@@ -5,11 +5,12 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from sqlalchemy import select
 from app.api.v1.routes import chatbot as route
 from app.models.user import User
 from app.services.chatbot_bridge import BridgeError, ChatbotBridgeClient
-from test_assistant_consent import signup, accept
+from sqlalchemy import select
+
+from test_assistant_consent import accept, signup
 
 
 @pytest.mark.parametrize("status,code,expected", [

@@ -27,12 +27,18 @@ class AssistantPhotoPickerSystemTest {
         compose.onNodeWithContentDescription("Fotoğraf ekle").assertIsEnabled()
     }
 
-    @Test fun selectionTokenStaysBoundToLaunchingOwner() {
+    @Test fun staleOwnerResultIsIgnoredAndNewOwnerCanOpenPicker() {
         openPicker()
         instrumentation.runOnMainSync { compose.activity.owner = "fixture-B" }
         automation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-        waitFor("Picker cancellation did not return") { compose.activity.returns == 1 }
-        compose.runOnIdle { assertEquals("fixture-A", compose.activity.lastToken); assertTrue(compose.activity.photos.isEmpty()) }
+        waitFor("Old picker did not close") {
+            automation.rootInActiveWindow?.packageName?.toString() == compose.activity.packageName
+        }
+        compose.runOnIdle { assertEquals(0, compose.activity.returns); assertNull(compose.activity.lastToken) }
+        openPicker()
+        automation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+        waitFor("New owner picker did not return") { compose.activity.returns == 1 }
+        compose.runOnIdle { assertEquals("fixture-B", compose.activity.lastToken); assertTrue(compose.activity.photos.isEmpty()) }
     }
 
     @Test fun rapidDoubleLaunchCreatesOnePicker() {
@@ -47,6 +53,19 @@ class AssistantPhotoPickerSystemTest {
         automation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
         waitFor("Duplicate picker remained open") { compose.activity.returns == 1 &&
             automation.rootInActiveWindow?.packageName?.toString() == compose.activity.packageName }
+    }
+
+    @Test fun actualPickerSurvivesActivityRecreationAndCanBeOpenedAgain() {
+        openPicker()
+        val previous = compose.activity
+        // ActivityScenario.recreate first forces RESUMED, which cannot happen behind a system picker.
+        instrumentation.runOnMainSync { previous.recreate() }
+        assertTrue(automation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK))
+        waitFor("Recreated picker did not return") { compose.activity !== previous && compose.activity.returns == 1 }
+        compose.runOnIdle { assertEquals("fixture-A", compose.activity.lastToken); assertTrue(compose.activity.photos.isEmpty()) }
+        openPicker()
+        automation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+        waitFor("Picker remained blocked after recreation") { compose.activity.returns == 2 }
     }
 
     @Test fun unavailableAndDeniedPickerAreSafe() {

@@ -1,10 +1,12 @@
 """Bounded, memory-only multipart reader. No UploadFile disk spooling."""
 
 from collections import deque
-from threading import Lock, BoundedSemaphore
-from time import monotonic
 from math import ceil
-from python_multipart.multipart import MultipartParser, MultipartParseError, parse_options_header
+from threading import BoundedSemaphore, Lock
+from time import monotonic
+
+from python_multipart.multipart import MultipartParseError, MultipartParser, parse_options_header
+
 from app.services.chatbot_bridge import BridgeError
 
 MAX_PHOTO_BYTES = 8 * 1024 * 1024

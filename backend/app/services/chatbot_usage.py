@@ -48,7 +48,8 @@ class ChatbotUsageService:
         for request_id in expired:
             self.finish_request(db, request_id, success=False, expired_only=True)
 
-    def reserve_request(self, db: Session, user_id: str, limit: int, request_id: str) -> str | None:
+    def reserve_request(self, db: Session, user_id: str, limit: int, request_id: str, *,
+                        input_hash: str | None = None, platform_payload: dict | None = None) -> str | None:
         self.recover_expired(db, user_id)
         usage = self.get_or_create_today_usage(db, user_id)
         usage_id = usage.id
@@ -65,6 +66,9 @@ class ChatbotUsageService:
                 usage_id=usage_id,
                 status="pending",
                 expires_at=int(time.time()) + 300,
+                input_hash=input_hash,
+                platform_payload=platform_payload,
+                replay_until=int(time.time()) + 86400 if platform_payload is not None else None,
             )
         )
         try:

@@ -191,6 +191,17 @@ object ThemeManager {
 
     suspend fun savePersonalizationEnabled(context: Context, uid: String, enabled: Boolean) = context.dataStore.edit { it[personalizationEnabledKey(uid)] = enabled }
     fun getPersonalizationEnabled(context: Context, uid: String): Flow<Boolean> = context.dataStore.data.map { it[personalizationEnabledKey(uid)] ?: true }
+    internal fun getAssistantPreferences(context: Context, uid: String) = getAssistantPreferences(context.dataStore, uid)
+    internal fun getAssistantPreferences(store: DataStore<Preferences>, uid: String) = store.data.map { prefs ->
+        val signedIn = uid.isNotBlank() && uid != "legacy"
+        val enabled = signedIn && (prefs[personalizationEnabledKey(uid)] ?: true)
+        val tone = if (signedIn) runCatching { AssistantTone.valueOf(prefs[toneKey(uid)] ?: AssistantTone.DENGELI.name) }
+            .getOrDefault(AssistantTone.DENGELI) else AssistantTone.DENGELI
+        com.havamania.AssistantPreferences(uid, enabled,
+            if (enabled) prefs[interestsKey(uid)].orEmpty().split(',').map { it.trim() }
+                .filter { it.isNotBlank() }.distinct().sorted().take(20).map { it.take(50) }.distinct() else emptyList(), tone)
+    }
+
     fun getPersonalizationSnapshot(context: Context, uid: String) = getPersonalizationSnapshot(context.dataStore, uid)
     internal fun getPersonalizationSnapshot(store: DataStore<Preferences>, uid: String): Flow<com.havamania.PersonalizationProfile> =
         store.data.map { prefs ->

@@ -1,4 +1,5 @@
 import json
+from datetime import UTC
 from uuid import uuid4
 
 import httpx
@@ -155,10 +156,10 @@ def test_server_pause_reaches_mobile_route(client, monkeypatch, status):
     ("-1", "5"), ("99999999999999999999999", "86400"), ("7", "7"),
     ("Thu, 01 Jan 1970 00:01:00 GMT", "60"), ("Wed, 31 Dec 1969 23:59:59 GMT", "1")])
 def test_pause_header_sanitization(raw, expected):
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from app.services.assistant_conversation_delete import deletion_retry_after
-    assert deletion_retry_after(raw, datetime(1970, 1, 1, tzinfo=timezone.utc)) == expected
+    assert deletion_retry_after(raw, datetime(1970, 1, 1, tzinfo=UTC)) == expected
 
 
 @pytest.mark.parametrize("status", [429, 503])

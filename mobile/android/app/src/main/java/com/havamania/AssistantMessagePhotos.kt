@@ -35,7 +35,16 @@ internal fun retainAssistantPreviews(existing: Map<String, List<AssistantPhoto>>
 }
 
 @Composable
-internal fun AssistantMessagePhotos(photos: List<AssistantPhoto>) {
+internal fun AssistantMessagePhotos(photos: List<AssistantPhoto>, access: AssistantPhotoAccess? = null) {
+    val privacy = rememberAssistantPhotoPrivacy(access?.owner)
+    key(access?.key, privacy, access?.locallyBlocked) {
+        if (access != null && (privacy.blocked || access.locallyBlocked)) AssistantPhotoPrivacyNotice(access)
+        else LocalAssistantMessagePhotos(photos)
+    }
+}
+
+@Composable
+private fun LocalAssistantMessagePhotos(photos: List<AssistantPhoto>) {
     var selectedId by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     fun request(photo: AssistantPhoto) = ImageRequest.Builder(context).data(photo.bytes)

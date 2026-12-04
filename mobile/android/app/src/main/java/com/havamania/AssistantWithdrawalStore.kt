@@ -12,6 +12,8 @@ internal interface AssistantWithdrawalStore {
     suspend fun healthBlocked(owner: String): Boolean
     suspend fun beginHealthUpdate(owner: String, allow: Boolean): Long
     suspend fun confirmHealthUpdate(owner: String, revision: Long, allow: Boolean): Boolean
+    suspend fun confirmAssistantUpdate(owner: String, revision: Long, allow: Boolean): Boolean =
+        confirmHealthUpdate(owner, revision, allow)
 }
 
 internal class AndroidAssistantWithdrawalStore : AssistantWithdrawalStore {
@@ -22,9 +24,22 @@ internal class AndroidAssistantWithdrawalStore : AssistantWithdrawalStore {
         preferences().getBoolean("withdraw_pending_$owner", false)
     }
     override suspend fun setPending(owner: String, value: Boolean) = withContext(Dispatchers.IO) {
-        check(preferences().edit().apply {
-            if (value) putBoolean("withdraw_pending_$owner", true) else remove("withdraw_pending_$owner")
-        }.commit()) { "Privacy intent could not be persisted" }
+        synchronized(healthLock) {
+            val prefs = preferences()
+            val revision = prefs.getLong("photo_revision_$owner", 0)
+            if (value) check(revision < Long.MAX_VALUE)
+            check(prefs.edit().apply {
+                if (value) {
+                    putBoolean("withdraw_pending_$owner", true)
+                    putBoolean("photo_blocked_$owner", true)
+                    putLong("photo_revision_$owner", revision + 1)
+                } else remove("withdraw_pending_$owner")
+            }.commit()) { "Privacy intent could not be persisted" }
+        }
+    }
+    internal suspend fun photoBlocked(owner: String) = withContext(Dispatchers.IO) {
+        val prefs = preferences()
+        prefs.getBoolean("withdraw_pending_$owner", false) || prefs.getBoolean("photo_blocked_$owner", false)
     }
     override suspend fun healthBlocked(owner: String) = withContext(Dispatchers.IO) {
         preferences().getBoolean("health_blocked_$owner", false)
@@ -41,12 +56,18 @@ internal class AndroidAssistantWithdrawalStore : AssistantWithdrawalStore {
             next
         }
     }
-    override suspend fun confirmHealthUpdate(owner: String, revision: Long, allow: Boolean): Boolean = withContext(Dispatchers.IO) {
+    override suspend fun confirmHealthUpdate(owner: String, revision: Long, allow: Boolean): Boolean =
+        confirmUpdate(owner, revision, allow, restorePhotos = false)
+    override suspend fun confirmAssistantUpdate(owner: String, revision: Long, allow: Boolean): Boolean =
+        confirmUpdate(owner, revision, allow, restorePhotos = true)
+    private suspend fun confirmUpdate(owner: String, revision: Long, allow: Boolean, restorePhotos: Boolean): Boolean = withContext(Dispatchers.IO) {
         synchronized(healthLock) {
             val prefs = preferences()
-            if (prefs.getLong("health_revision_$owner", 0) != revision) false
+            if (prefs.getLong("health_revision_$owner", 0) != revision || prefs.getBoolean("withdraw_pending_$owner", false)) false
             else {
-                check(prefs.edit().putBoolean("health_blocked_$owner", !allow).commit())
+                check(prefs.edit().putBoolean("health_blocked_$owner", !allow).apply {
+                    if (restorePhotos) remove("photo_blocked_$owner")
+                }.commit())
                 true
             }
         }
@@ -70,7 +91,7 @@ internal class WithdrawalTrackingConsentGateway(private val delegate: AssistantC
         if (!updated.isValid() || !updated.accepted || updated.health_accepted != health) {
             throw AssistantConsentServiceException(ConsentFailure.INVALID)
         }
-        store.confirmHealthUpdate(owner, revision, health)
+        store.confirmAssistantUpdate(owner, revision, health)
         return effective(owner, updated)
     }
     override suspend fun revoke(owner: String) {

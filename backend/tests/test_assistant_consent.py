@@ -146,8 +146,8 @@ def test_withdrawal_during_reservation_blocks_call_and_refunds(client, db_sessio
     assert accept(client, headers, health=True).status_code == 200
     original = route.chatbot_usage_service.reserve_request
 
-    def reserve_then_withdraw(db, uid, limit, request_id):
-        result = original(db, uid, limit, request_id)
+    def reserve_then_withdraw(db, uid, limit, request_id, **kwargs):
+        result = original(db, uid, limit, request_id, **kwargs)
         assistant_consent.save_consent(db, uid, AssistantConsentUpdate(assistant_accepted=False))
         return result
 
@@ -189,8 +189,8 @@ def test_pending_account_deletion_blocks_model_and_refunds(client, db_session, c
 
     if during_reservation:
         original = route.chatbot_usage_service.reserve_request
-        def reserve_then_delete(db, *args):
-            result = original(db, *args)
+        def reserve_then_delete(db, *args, **kwargs):
+            result = original(db, *args, **kwargs)
             mark(db)
             return result
         monkeypatch.setattr(route.chatbot_usage_service, "reserve_request", reserve_then_delete)

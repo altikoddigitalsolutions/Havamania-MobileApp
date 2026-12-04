@@ -28,7 +28,8 @@ internal class HistorySaveController(scope: CoroutineScope, owner: () -> String)
             operation = { uid -> persist(uid, recordId) },
             onSuccess = { mutableState.value = ProfileSaveState.Saved },
             onError = { mutableState.value = ProfileSaveState.Failed(
-                "Kayıt onayı alınamadı. Sohbetin korunuyor; tekrar deneyebilirsin.") }
+                if (it is HistoryUploadConflict) it.message.orEmpty()
+                else "Kayıt onayı alınamadı. Sohbetin korunuyor; tekrar deneyebilirsin.") }
         )
     }
 }

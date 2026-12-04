@@ -62,6 +62,10 @@ internal class AssistantConsentController(
     private var reviewRequested = false
     private var lastOperation: ConsentOperation? = null
     private var attempt = 0
+    private var privacyOwner: String? = null
+    private var observedPrivacy: AssistantPhotoPrivacy? = null
+    private var refreshAfterOperation = false
+    private var lastSavedRevision: Long? = null
 
     private fun beginOperation(kind: ConsentOperation) {
         attempt = if (lastOperation == kind) attempt + 1 else 1
@@ -71,6 +75,10 @@ internal class AssistantConsentController(
     private fun publish(next: AssistantConsentState) {
         mutable.value = next.copy(visible = next.visible && !dismissed, attempt = attempt,
             operation = if (next.busy) next.operation else null)
+        if (!next.busy && refreshAfterOperation) {
+            refreshAfterOperation = false
+            if (!mutable.value.allowed && observedPrivacy?.blocked == false && privacyOwner == uid()) refreshPrivacy()
+        }
     }
 
     private suspend fun <T> timed(block: suspend () -> T): T = try {
@@ -85,7 +93,41 @@ internal class AssistantConsentController(
         if (uid() != owner) throw CancellationException("Consent account changed")
     }
 
-    fun reset() { tasks.reset(); operation?.cancel(); stateOwner = null; dismissed = false; lastOperation = null; attempt = 0; mutable.value = AssistantConsentState() }
+    fun reset() { refreshAfterOperation = false; lastSavedRevision = null; tasks.reset(); operation?.cancel(); stateOwner = null; dismissed = false; lastOperation = null; attempt = 0; mutable.value = AssistantConsentState() }
+    /** Firebase emits an initial notification for the unchanged session as well. */
+    fun onAuthChanged() {
+        if (stateOwner != null && stateOwner != uid()) reset()
+    }
+    /** A local reapproval from another screen invalidates stale withdrawal UI, not the user's dismissal. */
+    fun onPhotoPrivacy(owner: String, privacy: AssistantPhotoPrivacy) {
+        if (owner != uid()) return
+        val previous = observedPrivacy.takeIf { privacyOwner == owner }
+        privacyOwner = owner
+        observedPrivacy = privacy
+        if (privacy.blocked) { refreshAfterOperation = false; return }
+        if (stateOwner != owner) return
+        val restored = previous?.blocked == true || previous?.let { it.revision != privacy.revision } == true
+        val stale = mutable.value.withdrawalPending || mutable.value.retry == ConsentRetry.REVOKE
+        if (!restored && !stale) return
+        if (!stale && mutable.value.allowed && lastSavedRevision == privacy.revision) return
+        if (mutable.value.busy && mutable.value.operation in setOf(ConsentOperation.SAVE, ConsentOperation.REVOKE)) {
+            refreshAfterOperation = true
+        } else refreshPrivacy()
+    }
+
+    private fun refreshPrivacy() {
+        if (stateOwner != uid()) return
+        val visible = mutable.value.visible
+        refreshAfterOperation = false
+        operation?.cancel()
+        tasks.reset()
+        lastOperation = null
+        attempt = 0
+        mutable.value = AssistantConsentState()
+        load(review = visible, showLoading = visible)
+        if (!visible) dismiss()
+    }
+
     fun close() { tasks.close() }
     fun dismiss() { dismissed = true; mutable.value = mutable.value.copy(visible = false) }
     fun open() = load(review = true)
@@ -156,6 +198,7 @@ internal class AssistantConsentController(
                 val updated = timed { gateway.save(owner, doc, health && doc.health != null) }
                 ensureCurrentOwner(owner)
                 require(updated.isValid())
+                if (updated.accepted) lastSavedRevision = observedPrivacy?.takeIf { privacyOwner == owner }?.revision
                 publish(AssistantConsentState(document = updated, visible = !updated.accepted))
             } catch (e: CancellationException) { throw e }
             catch (e: AssistantConsentStaleException) {

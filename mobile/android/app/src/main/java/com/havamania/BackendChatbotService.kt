@@ -63,8 +63,8 @@ interface BackendChatbotService : BackendFcmService {
 
     @retrofit2.http.Streaming
     @POST("v1/chatbot/photo")
-    suspend fun readPhoto(@Header("Authorization") authorization: String,
-        @Body request: AssistantPhotoReadRequest): Response<okhttp3.ResponseBody>
+    fun readPhoto(@Header("Authorization") authorization: String,
+        @Body request: AssistantPhotoReadRequest): retrofit2.Call<okhttp3.ResponseBody>
 
     @POST("v1/chatbot/photos")
     suspend fun listPhotos(@Header("Authorization") authorization: String,

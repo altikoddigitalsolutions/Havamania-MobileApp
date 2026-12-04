@@ -199,7 +199,7 @@ class WeatherAccountDeletionDeviceTest {
             try { stripTripDateIsoColumnsForLegacyFixture(sqlite); sqlite.execSQL("DROP TABLE weather_account_deletions"); sqlite.version = 22 }
             finally { sqlite.close() }
             db = Room.databaseBuilder(context, WeatherDatabase::class.java, name)
-                .addMigrations(WeatherDatabase.MIGRATION_22_23, WeatherDatabase.MIGRATION_23_24).build()
+                .addMigrations(WeatherDatabase.MIGRATION_22_23, WeatherDatabase.MIGRATION_23_24, WeatherDatabase.MIGRATION_24_25).build()
             val dao = db.weatherDao()
             assertEquals("Ankara", dao.getAllTravelPlans("a").single().city)
             assertEquals("Keep", dao.getAllAiHistory("a").single().title)

@@ -1,11 +1,13 @@
 from uuid import uuid4
+
 import httpx
 import pytest
-from app.services.assistant_upload import parse_photo, check_upload_rate, _upload_hits
-from app.services.chatbot_bridge import ChatbotBridgeClient, BridgeError
 from app.schemas.chatbot import ChatbotAskRequest
+from app.services.assistant_upload import _upload_hits, check_upload_rate, parse_photo
+from app.services.chatbot_bridge import BridgeError, ChatbotBridgeClient
 from app.services.chatbot_replay import request_fingerprint
-from test_assistant_consent import signup, accept
+
+from test_assistant_consent import accept, signup
 
 
 def multipart(content=b"\xff\xd8\xffphoto", media="image/jpeg", name="file"):
@@ -148,8 +150,8 @@ def test_photo_ask_replay_uses_canonical_ids_and_rejects_changes(
     client, assistant_texts, monkeypatch, db_session
 ):
     from app.api.v1.routes import chatbot as route
-    from app.schemas.chatbot import PlatformChatbotReply
     from app.models.chatbot_usage_daily import ChatbotUsageDaily
+    from app.schemas.chatbot import PlatformChatbotReply
     from sqlalchemy import select
 
     headers = signup(client, "replay-photo@example.com")
@@ -320,10 +322,10 @@ def test_boundary_prefix_inside_image_does_not_change_bytes():
 def test_account_removed_while_body_arrives_is_rejected_before_platform(
     client, assistant_texts, monkeypatch, db_session
 ):
-    from sqlalchemy import delete
     from app.api.v1.routes import chatbot as route
     from app.models.user import User
     from app.services import assistant_upload
+    from sqlalchemy import delete
 
     headers = signup(client, "mid-upload-delete@example.com")
     assert accept(client, headers).status_code == 200
@@ -356,10 +358,10 @@ def test_account_removed_while_body_arrives_is_rejected_before_platform(
 def test_revocation_during_body_read_stops_upload_and_releases_capacity(
     client, assistant_texts, monkeypatch, db_session
 ):
-    from sqlalchemy import update
     from app.api.v1.routes import chatbot as route
     from app.models.assistant_consent import AssistantConsent
     from app.services import assistant_upload
+    from sqlalchemy import update
 
     headers = signup(client, "mid-upload-revoke@example.com")
     assert accept(client, headers).status_code == 200

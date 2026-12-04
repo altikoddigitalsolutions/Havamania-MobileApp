@@ -50,7 +50,7 @@ Eski, UUID olmayan belge kimlikleri platformda geçerli bir konuşmayı adlandı
 - Aynı silmeyi tekrarlayın: 200 / sıfırlar alınmalı.
 - Ağ kesintisi / Firebase hatası / yeniden açılışta niyet kaybolmamalı.
 - Başka kullanıcı kimliği enjekte edilememeli ve başka kullanıcı verisi etkilenmemeli.
-- Yerel testler canlı kabul yerine geçmez. Gerçek PostgreSQL yarış kontrolü ve yeni mobil sürümle uçtan uca deneme ayrıca yapılmalı.
+- Yerel testler canlı kabul yerine geçmez. İzole PostgreSQL migration ve yarış testleri 3 Aralık tarihinde geçti. Yeni mobil sürümle canlı uçtan uca deneme ayrıca yapılmalı.
 
 ## Açık sohbetin temizlenmesi
 
@@ -76,3 +76,33 @@ Yerel doğrulama: 1041 JVM ve 16 hedefli cihaz testi geçti. Android, silme yan�
 3 Aralık backend bekleme doğrulaması: genel paket 349 geçti / PostgreSQL ortamı gerektiren 13 atlandı; ardından büyük hata gövdesi senaryoları dahil son silme paketi 27/27 geçti. Ruff (I001/SIM117 dahil) temiz. Bu değişiklik yereldir; canlı dağıtım yapıldığı anlamına gelmez.
 
 3 Aralık saat dayanıklılığı: son kaynaklarla 1051 JVM ve 9 hedefli cihaz testi geçti. Testler izole hesap anahtarları ve kontrollü saat kullanır; gerçek kullanıcı sohbeti silinmez.
+
+
+3 Aralık PostgreSQL doğrulaması: geçici, yalnız localhost üzerinden erişilen ayrı PostgreSQL 16 audit veritabanında 14 migration/eşzamanlılık testi geçti. Yeni regresyon testi, rezervasyon commit'i ile tekrar verisinin sonradan yazılması arasına sohbet silme girdiğinde eski sorunun yeniden modele gönderildiğini önce gösterdi. Sohbet/tekrar verisi kota rezervasyonuyla atomik kaydedilerek aralık kapatıldı; eski istek 409 request_expired alıyor, modele gitmiyor, hak iade ediliyor. Yeni migration gerekmiyor. Tüm backend paketi PostgreSQL dahil 365 geçti, atlanan test yok; FCM kaynaklı mevcut 4 deprecation uyarısı sürüyor. Canlı dağıtım ve ayrı test sohbetinde uçtan uca kabul açık.
+
+
+## Eski tamamlanmış silmelerin temizliği
+Room 24→25 geçişinde korunan bireysel UUID silme işaretleri bir kez yeniden bekleyen duruma alınır. Mevcut WorkManager/oturum koruması aynı hesabın temizliğini tamamlar. Silme işaretleri korunur; kayıtlar geri görünmez. Boş toplu işaret veya bilinmeyen/bozuk kimlikten hedef üretilmez. Daha önce temizlenmiş UUID için idempotent 200/sıfırlar sözleşmesi gerekir. Yerel kimliği kaybolmuş veya yalnız platformda kalan sohbetlerin keşfi ayrıca açıktır. Eski AAB bu geçişi içermez.
+
+Eski silme geçişi doğrulaması: 1051 JVM ve 26 hedefli cihaz testi geçti (0 atlama / 0 hata). Test yalnız izole veritabanları ve sahte platform/Firebase silme işlemleriyle yapılır; canlı kabul yerine geçmez.
+
+
+## Sunucu yokluğunun yerel olarak korunması
+Tam ve sunucu onaylı snapshot, önceden aynı sürümü onaylanmış bir sohbetin artık bulunmadığını gösterirse yerel tamamlanmış silme işareti korunur. Bu, sonraki eski görüntünün sohbeti geri getirmesini engeller; yeni uzak silme isteği üretmez. Yerel yazıyla çakışan/eski nesil görüntüler yokluk veya boş liste onayı veremez. Başarılı gönderimden sonra dinleyici yenilenir. Bekleyen yerel değişiklikler korunur. Bu davranış, tüm cihazlar için ortak sunucu tombstone sözleşmesinin yerine geçmez.
+
+Senkronizasyon doğrulaması: son kaynaklarla 1054 JVM ve 24 hedefli cihaz testi geçti; atlama/hata yok. Bekleyen toplu silmenin bilinen hedefleri, sunucu yokluğu uzlaştırmasıyla düşürülmez. Canlı çok cihazlı kabul bu testlerle yapılmış sayılmaz.
+
+
+## Bekleyen sohbet yazıları
+Yeni Android gönderimi transaction içinde temel sunucu sürümünü kontrol eder. Bilinen sürüm uzakta silinmişse yeniden oluşturmaz; başka sürümün üzerine yazmaz. Aynı içerik kayıp onay sonrası güvenle doğrulanır. Çakışan kayıt yerelde pending kalır ve ayrı mesaj gösterilir; diğer kayıtlar devam eder. Bu istemci koruması, ortak sunucu silme işareti ve eski istemciler için kural yaptırımının yerine geçmez. Çakışma çözüm ekranı ve canlı çok cihaz kabulü açıktır.
+
+Sürüm kontrollü gönderim doğrulaması: 1062 JVM + 14 Room/hesap cihaz testi geçti; ayrıca demo Auth/Firestore emülatöründe tablette gerçek SDK senaryosu OK (1 test) ile geçti. Tek kazananlı eşzamanlı yazma, kayıp onay, eski sürüm, bilinen uzak silme, legacy kimlik uyumu ve A–B kuralları doğrulandı. Sonraki yerel öncelik: kullanıcıya iki sürümü karşılaştırıp güvenli seçim yaptıran çakışma çözüm ekranı. Canlı kabul ve ortak sunucu silme işaretleri açıktır.
+
+
+## Kullanıcı kontrollü çakışma çözümü
+Bekleyen karttan karşılaştırma açılır. Kullanıcı bir sürüm seçip ayrıca onaylar; seçimden önce hiçbir veri değişmez. Sunucu seçimi yalnız incelenen yerel pending satırın değişmediği durumda uygulanır. Yerel seçim kalıcı yeni sürüm oluşturur ve incelenen sunucu içeriği transaction içinde tekrar doğrulanır. Kayıt değişirse seçim durur; yenileme gerekir. Uzak kayıt yoksa yerel veri korunur; yeniden oluşturma yapılmaz. Karşılaştırma mesaj metinlerini ve ek sayılarını içerir. Canlı kabul ve tüm istemcileri bağlayan sunucu protokolü hâlâ açıktır.
+
+Karşılaştırma kabulü: 1069 JVM + 14 hedefli cihaz testi geçti. Gerçek demo Firebase SDK testi, incelenen içerik sonradan değişirse yazılmadığını doğruladı. Arayüzler açık/koyu ve gerçek sistem %150 font ölçeğinde kontrol edildi; font önceki %110 değerine döndürüldü. Tam karşılaştırma yalnız iki mevcut sürüm için yapılır; uzak kayıt yoksa yerel veri korunur. Seçim onayı kaybının otomatik sonuç uzlaştırması ve canlı çok cihaz kabulü ayrıca açık.
+
+## Seçim onayı kaybını doğrulama
+Bağlantı hatası/zaman aşımı sonrası seçim tekrar gönderilmez. Güncel Room kaydı ve gerekirse Source.SERVER okuması ile tam içerik doğrulanır; yalnız değişmemiş bekleyen satırın onay metadatası tamamlanır. Silme/hesap değişimi/yeni düzenleme eski onayı engeller. Kanıt yoksa sonuç belirsiz gösterilir ve güncel karşılaştırma istenir. 1081 JVM + 15 doğrudan cihaz testi + demo Firebase SDK 1 testi geçti. Canlı çok cihaz kabulü, ortak sunucu protokolü ve pencere kontrast denetimi açıktır.

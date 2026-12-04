@@ -382,3 +382,51 @@ def test_bridge_wire_drops_health_interest_ids_without_health_consent(client, co
     assert response.status_code == 200, response.text
     assert calls[-1]["health_consent"] is False
     assert calls[-1]["context"]["profile"]["interest"] == "kamp"
+
+
+@pytest.mark.parametrize("completed", [False, True])
+@pytest.mark.parametrize("change", ["tone", "interests", "optout", "city", "trips"])
+def test_replay_changed_context_or_preferences_never_reuses_old_model_body_or_quota(
+    client, connected_bridge, completed, change
+):
+    headers, calls, state = connected_bridge
+    state["timeout_once"] = not completed
+    payload = {
+        "question": "Seyahatimi yorumla",
+        "request_id": str(uuid4()),
+        "conversation_id": str(uuid4()),
+        "tone": "dengeli",
+        "personalization_enabled": True,
+        "selected_interests": ["kamp"],
+        "context": {"city": "Ankara", "trips": "Ankara plan", "weather_data": weather()},
+    }
+    first = client.post("/v1/chatbot/ask", headers=headers, json=payload)
+    assert first.status_code == (200 if completed else 504), first.text
+    assert len(calls) == 1 and state["model_calls"] == 1
+    changed = json.loads(json.dumps(payload))
+    if change == "tone":
+        changed["tone"] = "samimi"
+    elif change == "interests":
+        changed["selected_interests"] = ["bisiklet"]
+    elif change == "optout":
+        changed["personalization_enabled"] = False
+    elif change == "city":
+        changed["context"]["city"] = "Izmir"
+    else:
+        changed["context"]["trips"] = "Updated Ankara plan"
+    conflict = client.post("/v1/chatbot/ask", headers=headers, json=changed)
+    assert conflict.status_code == 422, conflict.text
+    assert conflict.json()["error"] == "request_conflict"
+    assert conflict.headers["cache-control"] == "no-store"
+    assert len(calls) == 1 and state["model_calls"] == 1
+    assert client.get("/v1/chatbot/usage", headers=headers).json()["used_messages_today"] == int(completed)
+    fresh = client.post("/v1/chatbot/ask", headers=headers, json=changed | {"request_id": str(uuid4())})
+    assert fresh.status_code == 200, fresh.text
+    assert len(calls) == 2 and state["model_calls"] == 2
+    assert client.get("/v1/chatbot/usage", headers=headers).json()["used_messages_today"] == int(completed) + 1
+    if change == "optout":
+        assert calls[-1]["personalization"] is False
+        assert "trips" not in calls[-1]["context"]
+        assert "profile" not in calls[-1]["context"]
+    if change == "tone":
+        assert calls[-1]["tone"] == "samimi"

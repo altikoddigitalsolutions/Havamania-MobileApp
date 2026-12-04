@@ -119,7 +119,7 @@ internal fun ChatBubble(
         ) {
             Column(modifier = Modifier.padding(12.dp)) {
                 if (isUser) {
-                    if (photos.isNotEmpty()) AssistantMessagePhotos(photos)
+                    if (photos.isNotEmpty()) AssistantMessagePhotos(photos, photoAccess)
                     else if (photoAccess != null && message.attachmentIds.isNotEmpty())
                         AssistantHistoricalMessagePhotos(message.attachmentIds, message.photoCount, photoAccess)
                     if (message.photoCount > 0) Text("${message.photoCount} fotoğraf", color = contentColor,

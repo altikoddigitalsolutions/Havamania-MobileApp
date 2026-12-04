@@ -35,7 +35,8 @@ internal fun photoReadFailure(response: Response<*>): AssistantPhotoReadFailure 
     }
 }
 
-internal fun readHistoricalPhotoBody(body: ResponseBody, variant: String, checkActive: () -> Unit): ByteArray = body.use {
+internal suspend fun readHistoricalPhotoBody(body: ResponseBody, variant: String, checkActive: suspend () -> Unit): ByteArray = body.use {
+    checkActive()
     val media = body.contentType()?.let { "${it.type}/${it.subtype}" }
     if (media !in setOf("image/jpeg", "image/png", "image/webp", "image/gif") || variant == "preview" && media != "image/webp")
         throw AssistantPhotoReadFailure(PhotoReadProblem.RETRY, "Fotoğraf yanıtı doğrulanamadı.")
@@ -47,6 +48,7 @@ internal fun readHistoricalPhotoBody(body: ResponseBody, variant: String, checkA
         while (true) {
             checkActive()
             val count = input.read(buffer)
+            checkActive()
             if (count < 0) break
             if (out.size() + count > limit) throw AssistantPhotoReadFailure(PhotoReadProblem.RETRY, "Fotoğraf görüntülenemeyecek kadar büyük.")
             out.write(buffer, 0, count)

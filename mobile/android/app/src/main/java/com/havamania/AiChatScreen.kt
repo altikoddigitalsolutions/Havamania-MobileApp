@@ -41,8 +41,7 @@ fun AiChatScreen(
     onNavigateToHistory: () -> Unit = {},
     onNavigateToTravelCreate: (String, String?) -> Unit,
     viewModel: AiChatViewModel = viewModel(),
-    historyViewModel: AiHistoryViewModel = viewModel(),
-    themeViewModel: ThemeViewModel = viewModel()
+    historyViewModel: AiHistoryViewModel = viewModel()
 ) {
     val historySaveState by historyViewModel.saveState.collectAsStateWithLifecycle()
     val historyOwner by historyViewModel.detailOwner.collectAsStateWithLifecycle()
@@ -62,12 +61,16 @@ fun AiChatScreen(
         { uris, token -> viewModel.addPhotos(uris, token) },
         viewModel::photoPickerUnavailable
     )
+    val assistantOwner by viewModel.activeOwner.collectAsStateWithLifecycle()
+    val photoPrivacy = rememberAssistantPhotoPrivacy(assistantOwner)
+    val localPhotosBlocked = photoPrivacy.blocked || viewModel.photoAccessBlocked
     val photoToken = viewModel.photoSelectionToken()
     val photoAccess = AssistantPhotoAccess(photoToken,
         read = { id, variant -> viewModel.readHistoryPhoto(id, variant, photoToken) },
         recovery = viewModel.historyPhotoRecovery,
         recover = viewModel::retryHistoryPhotos,
-        openPermissions = { viewModel.assistantConsent.open() })
+        openPermissions = { viewModel.assistantConsent.open() }, owner = assistantOwner,
+        locallyBlocked = consentState.withdrawalPending || localPhotosBlocked)
     val messages by viewModel.messages.collectAsStateWithLifecycle()
     val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
     val isSending by viewModel.isSending.collectAsStateWithLifecycle()
@@ -78,10 +81,7 @@ fun AiChatScreen(
     val config by viewModel.config.collectAsStateWithLifecycle()
     val currentWeatherData by viewModel.weatherData.collectAsStateWithLifecycle()
 
-    val aboutMe by themeViewModel.userAboutMe.collectAsStateWithLifecycle()
-    val userInterests by themeViewModel.userInterests.collectAsStateWithLifecycle()
-    val assistantTone by themeViewModel.assistantTone.collectAsStateWithLifecycle()
-    val language by themeViewModel.language.collectAsStateWithLifecycle()
+
 
     // P3.5: User Profile for personalized greeting
     val userProfileRepository = remember { UserProfileRepository.getInstance() }
@@ -94,13 +94,6 @@ fun AiChatScreen(
         lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
             calendarDateChanges().collect { viewModel.refreshTravelDate() }
         }
-    }
-
-    LaunchedEffect(aboutMe, userInterests, assistantTone, language) {
-        viewModel.userAboutMe = aboutMe
-        viewModel.userInterests = userInterests
-        viewModel.assistantTone = assistantTone
-        viewModel.language = language
     }
 
     LaunchedEffect(conversationId) {
@@ -134,8 +127,7 @@ fun AiChatScreen(
             return@LaunchedEffect
         }
         initialRecommendation?.let { rec ->
-            val context = buildPersonalizedContext(aboutMe, userInterests)
-            if (viewModel.sendRecommendation(rec.message, context)) onRecommendationHandled()
+            if (viewModel.sendRecommendation(rec.message)) onRecommendationHandled()
         }
     }
 
@@ -175,11 +167,11 @@ fun AiChatScreen(
                 isSending = isSending,
                 c = themeColors,
                 s = themeStyles,
-                photos = viewModel.selectedPhotos,
-                preparingPhotos = viewModel.preparingPhotos,
-                photoError = viewModel.photoError,
+                photos = if (localPhotosBlocked) emptyList() else viewModel.selectedPhotos,
+                preparingPhotos = !localPhotosBlocked && viewModel.preparingPhotos,
+                photoError = if (localPhotosBlocked) "Fotoğraf eklemek için asistan izinlerini kontrol et." else viewModel.photoError,
                 onRemovePhoto = viewModel::removePhoto,
-                onAttachPhoto = openPhotoPicker.takeIf { viewModel.photosEnabled },
+                onAttachPhoto = openPhotoPicker.takeIf { viewModel.photosEnabled && !localPhotosBlocked },
                 photoControlsEnabled = !consentState.visible && !savingHistory
             )
         }
@@ -204,7 +196,7 @@ fun AiChatScreen(
                 )
             } else if (messages.isEmpty()) {
                 Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                    val firstName = profile?.name?.trim()?.split(" ")?.firstOrNull() ?: ""
+                    val firstName = assistantGreetingName(profile, assistantOwner)
                     val greeting = if (firstName.isNotEmpty() && firstName.lowercase() != "user") {
                         "Merhaba $firstName! Sana nasıl yardımcı olabilirim? 😊"
                     } else {
@@ -328,13 +320,6 @@ internal fun FollowAssistantConversation(listState: LazyListState, messages: Lis
 private fun WelcomeCard(message: String, c: HavamaniaColors) {
     Text(message, style = HavamaniaTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
         color = c.textPrimary, modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp))
-}
-
-fun buildPersonalizedContext(aboutMe: String, interests: Set<String>): String {
-    if (aboutMe.isBlank() && interests.isEmpty()) return ""
-    return "[Kullanıcı Profili]\n" +
-           (if (aboutMe.isNotBlank()) "Hakkında: $aboutMe\n" else "") +
-           (if (interests.isNotEmpty()) "İlgi Alanları: ${interests.joinToString()}\n" else "")
 }
 
 @Composable

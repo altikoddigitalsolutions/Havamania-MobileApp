@@ -1,7 +1,6 @@
 import json
 
 import pytest
-
 from app.schemas.chatbot import ChatbotAskRequest
 from app.services.chatbot_context import platform_context
 

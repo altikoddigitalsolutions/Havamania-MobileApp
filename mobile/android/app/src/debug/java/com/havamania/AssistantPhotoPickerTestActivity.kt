@@ -13,7 +13,7 @@ import kotlinx.coroutines.withContext
 import com.havamania.ui.theme.*
 
 /** Offline fixture: no account, repository or network calls. */
-class AssistantPhotoPickerTestActivity : ComponentActivity() {
+open class AssistantPhotoPickerTestActivity : ComponentActivity() {
     var photos by mutableStateOf<List<AssistantPhoto>>(emptyList())
         private set
     var returns by mutableStateOf(0)
@@ -26,6 +26,7 @@ class AssistantPhotoPickerTestActivity : ComponentActivity() {
     var owner by mutableStateOf("fixture-A")
     var error by mutableStateOf<String?>(null)
         private set
+    protected open fun onPickerStateChanged() = Unit
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
@@ -33,6 +34,7 @@ class AssistantPhotoPickerTestActivity : ComponentActivity() {
             val open = rememberAssistantPhotoPicker({ owner }, { uris, token ->
                 returns++
                 lastToken = token
+                onPickerStateChanged()
                 if (token == owner && uris.isNotEmpty()) scope.launch {
                     val allowed = expectedName
                     val matches = allowed != null && uris.all { uri ->

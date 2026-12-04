@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -23,6 +24,9 @@ import coil.request.ImageRequest
 
 @Composable
 internal fun AssistantLegacyPhotoStatus(access: AssistantPhotoAccess) {
+    if (rememberAssistantPhotoPrivacy(access.owner).blocked || access.locallyBlocked) {
+        AssistantPhotoPrivacyNotice(access); return
+    }
     Column {
         Text(when (access.recovery) {
             HistoryPhotoRecovery.LOADING -> "Fotoğraf kayıtları yükleniyor…"
@@ -37,24 +41,29 @@ internal fun AssistantLegacyPhotoStatus(access: AssistantPhotoAccess) {
 
 @Composable
 internal fun AssistantHistoricalMessagePhotos(ids: List<String>, expectedCount: Int, access: AssistantPhotoAccess) {
-    key(access.key) {
-        var selected by remember { mutableStateOf<String?>(null) }
-        val photos = ids.distinctBy { it.lowercase() }.take(4)
-        Column {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                itemsIndexed(photos, key = { _, id -> id.lowercase() }) { index, id ->
-                    RemoteAssistantPhoto(id, "preview", access, "Fotoğraf ${index + 1}, büyüt",
-                        Modifier.size(112.dp).clip(RoundedCornerShape(12.dp)), onOpen = { selected = id })
+    val privacy = rememberAssistantPhotoPrivacy(access.owner)
+    key(access.key, privacy) {
+        if (privacy.blocked || access.locallyBlocked) {
+            AssistantPhotoPrivacyNotice(access)
+        } else {
+            var selected by remember { mutableStateOf<String?>(null) }
+            val photos = ids.distinctBy { it.lowercase() }.take(4)
+            Column {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    itemsIndexed(photos, key = { _, id -> id.lowercase() }) { index, id ->
+                        RemoteAssistantPhoto(id, "preview", access, "Fotoğraf ${index + 1}, büyüt",
+                            Modifier.size(112.dp).clip(RoundedCornerShape(12.dp)), onOpen = { selected = id })
+                    }
                 }
+                if (expectedCount > photos.size) Text("${expectedCount - photos.size} fotoğrafın kaydı bulunamadı.")
             }
-            if (expectedCount > photos.size) Text("${expectedCount - photos.size} fotoğrafın kaydı bulunamadı.")
-        }
-        selected?.let { id ->
-            Dialog(onDismissRequest = { selected = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-                Column(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()) {
-                    TextButton(onClick = { selected = null }) { Text("Fotoğrafı kapat", color = Color.White) }
-                    RemoteAssistantPhoto(id, "full", access, "Büyütülmüş fotoğraf",
-                        Modifier.fillMaxWidth().weight(1f))
+            selected?.let { id ->
+                Dialog(onDismissRequest = { selected = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+                    Column(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()) {
+                        TextButton(onClick = { selected = null }) { Text("Fotoğrafı kapat", color = Color.White) }
+                        RemoteAssistantPhoto(id, "full", access, "Büyütülmüş fotoğraf",
+                            Modifier.fillMaxWidth().weight(1f))
+                    }
                 }
             }
         }
@@ -69,19 +78,27 @@ private fun RemoteAssistantPhoto(id: String, variant: String, access: AssistantP
     var failure by remember(access.key, id, variant, attempt) { mutableStateOf<AssistantPhotoReadFailure?>(null) }
     var retryReady by remember(access.key, id, variant, attempt) { mutableStateOf(true) }
     val context = LocalContext.current
-    LaunchedEffect(access.key, id, variant, attempt) {
-        try { bytes = access.read(id, variant) }
-        catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-        catch (error: Exception) {
-            val safe = error as? AssistantPhotoReadFailure ?: AssistantPhotoReadFailure(PhotoReadProblem.RETRY,
-                "Fotoğraf alınamadı. Bağlantını kontrol edip tekrar dene.")
-            failure = safe
-            if (safe.retryAfter > 0) {
-                retryReady = false
-                kotlinx.coroutines.delay(safe.retryAfter.coerceAtMost(86400) * 1000)
-                retryReady = true
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner, access.key, id, variant, attempt) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            // A stopped read may resume; completed photos and explicit errors must not refetch.
+            if (bytes == null && failure == null) {
+                try { bytes = access.read(id, variant) }
+                catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (error: Exception) {
+                    val safe = error as? AssistantPhotoReadFailure ?: AssistantPhotoReadFailure(PhotoReadProblem.RETRY,
+                        "Fotoğraf alınamadı. Bağlantını kontrol edip tekrar dene.")
+                    retryReady = safe.retryAfter <= 0
+                    failure = safe
+                }
             }
         }
+    }
+    // Keep the cooldown independent of STARTED so backgrounding cannot leave the button disabled.
+    LaunchedEffect(access.key, id, variant, attempt, failure) {
+        val seconds = failure?.retryAfter ?: 0
+        if (seconds > 0) kotlinx.coroutines.delay(seconds.coerceAtMost(86400) * 1000)
+        retryReady = true
     }
     Box(modifier, contentAlignment = Alignment.Center) {
         val error = failure
@@ -104,5 +121,13 @@ private fun RemoteAssistantPhoto(id: String, variant: String, access: AssistantP
                 onError = { failure = AssistantPhotoReadFailure(PhotoReadProblem.RETRY, "Fotoğraf görüntülenemedi.") },
                 modifier = Modifier.fillMaxSize().then(if (onOpen != null) Modifier.clickable(onClickLabel = "Fotoğrafı büyüt", onClick = onOpen) else Modifier))
         } else CircularProgressIndicator(Modifier.size(24.dp))
+    }
+}
+
+@Composable
+internal fun AssistantPhotoPrivacyNotice(access: AssistantPhotoAccess) {
+    Column {
+        Text("Fotoğraf erişimi kapalı. Asistan izinlerini kontrol et.")
+        TextButton(onClick = access.openPermissions) { Text("İzinleri aç") }
     }
 }

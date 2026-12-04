@@ -1,6 +1,7 @@
 package com.havamania
 
 import android.util.Log
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -14,31 +15,18 @@ class AiAssistantRepository(
 ) {
     private companion object { val historicalReads = kotlinx.coroutines.sync.Semaphore(4) }
 
-    private suspend fun checkPhotoOwner(owner: String) {
-        kotlinx.coroutines.currentCoroutineContext().ensureActive()
-        if (com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid != owner) throw CancellationException("Account changed")
-        if (AndroidAssistantWithdrawalStore().pending(owner)) throw AssistantPhotoReadFailure(PhotoReadProblem.BLOCKED, "Asistan izinlerini kontrol et.")
-    }
+    private suspend fun checkPhotoOwner(owner: String) = validateAssistantPhotoAccess(owner,
+        currentOwner = { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid },
+        pending = { AndroidAssistantWithdrawalStore().photoBlocked(owner) },
+        blocked = { AssistantPhotoReadFailure(PhotoReadProblem.BLOCKED, "Asistan izinlerini kontrol et.") })
 
     private suspend fun <T> photoResponse(owner: String, action: suspend (String) -> retrofit2.Response<T>): retrofit2.Response<T> {
         checkPhotoOwner(owner)
         val user = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser ?: throw CancellationException("Account changed")
-        var token = user.getIdToken(false).await()?.token ?: throw IOException()
-        checkPhotoOwner(owner)
-        var response = action("Bearer $token")
-        if (response.code() == 401) {
-            response.errorBody()?.close()
-            token = user.getIdToken(true).await()?.token ?: throw IOException()
-            checkPhotoOwner(owner)
-            response = action("Bearer $token")
-        }
-        try { checkPhotoOwner(owner) }
-        catch (error: Exception) {
-            (response.body() as? okhttp3.ResponseBody)?.close()
-            response.errorBody()?.close()
-            throw error
-        }
-        return response
+        return assistantPhotoExchange(authorization = { refresh ->
+            val token = user.getIdToken(refresh).await()?.token?.takeIf { it.isNotBlank() } ?: throw IOException()
+            "Bearer $token"
+        }, checkAccess = { checkPhotoOwner(owner) }, send = action)
     }
 
     internal suspend fun readHistoryPhoto(id: String, variant: String, owner: String): ByteArray = withContext(Dispatchers.IO) {
@@ -46,24 +34,15 @@ class AiAssistantRepository(
         require(variant in setOf("preview", "full"))
         historicalReads.acquire()
         try {
-            var retried = false
-            while (true) {
-                val response = photoResponse(owner) { api.readPhoto(it, AssistantPhotoReadRequest(canonical, variant)) }
-                if (response.isSuccessful) {
-                    val body = response.body() ?: throw IOException()
-                    val context = kotlinx.coroutines.currentCoroutineContext()
-                    val bytes = readHistoricalPhotoBody(body, variant) { context.ensureActive() }
-                    checkPhotoOwner(owner)
-                    return@withContext bytes
+            val response = readAssistantPhotoWithRetry(checkAccess = { checkPhotoOwner(owner) }, request = {
+                photoResponse(owner) { authorization ->
+                    readCancellableAssistantPhoto(api.readPhoto(authorization, AssistantPhotoReadRequest(canonical, variant)),
+                        variant) { checkPhotoOwner(owner) }
                 }
-                val failure = photoReadFailure(response)
-                if (!retried && response.code() == 503 && failure.retryAfter in 1..30) {
-                    retried = true
-                    kotlinx.coroutines.delay(failure.retryAfter * 1000)
-                    checkPhotoOwner(owner)
-                } else throw failure
-            }
-            @Suppress("UNREACHABLE_CODE") byteArrayOf()
+            })
+            val bytes = response.body() ?: throw IOException()
+            checkPhotoOwner(owner)
+            bytes
         } finally { historicalReads.release() }
     }
 
@@ -95,22 +74,16 @@ class AiAssistantRepository(
         val user = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
             ?: throw TerminalAssistantException("Fotoğraf göndermek için giriş yapın.")
         suspend fun checkOwner() {
-            check(user.uid == owner && com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid == owner)
-            if (AndroidAssistantWithdrawalStore().pending(owner)) throw AssistantConsentRequiredException()
+            if (user.uid != owner) throw CancellationException("Photo account changed")
+            validateAssistantPhotoAccess(owner,
+                currentOwner = { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid },
+                pending = { AndroidAssistantWithdrawalStore().photoBlocked(owner) },
+                blocked = { AssistantConsentRequiredException() })
         }
-        checkOwner()
-        var token = user.getIdToken(false).await()?.token ?: throw java.io.IOException()
-        kotlinx.coroutines.currentCoroutineContext().ensureActive()
-        checkOwner()
-        var response = requestAssistantPhoto(api, "Bearer $token", bytes)
-        if (response.code() == 401) {
-            token = user.getIdToken(true).await()?.token ?: throw java.io.IOException()
-            kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            checkOwner()
-            response = requestAssistantPhoto(api, "Bearer $token", bytes)
-        }
-        kotlinx.coroutines.currentCoroutineContext().ensureActive()
-        checkOwner()
+        val response = assistantPhotoExchange(authorization = { refresh ->
+            val token = user.getIdToken(refresh).await()?.token?.takeIf { it.isNotBlank() } ?: throw IOException()
+            "Bearer $token"
+        }, checkAccess = { checkOwner() }, send = { authorization -> requestAssistantPhoto(api, authorization, bytes) })
         if (!response.isSuccessful) {
             if (BuildConfig.DEBUG) Log.w("ASSISTANT_DEBUG", "PHOTO_UPLOAD_FAILED | httpCode=${response.code()}")
             throw assistantPhotoHttpFailure(response.code(), response.errorBody()?.string(), response.headers()["Retry-After"])
@@ -154,49 +127,26 @@ class AiAssistantRepository(
         }
 
         try {
-            var token = try {
-                currentUser.getIdToken(false).await()?.token
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) {
-                null
-            }
-
-            if (token.isNullOrBlank()) {
-                return@withContext AssistantResult.ConfigurationError
-            }
-
-            kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            check(com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid == currentUser.uid)
-            var request = BackendChatbotAskRequest(question = question, request_id = requestId,
+            val request = BackendChatbotAskRequest(question = question, request_id = requestId,
                 consent_version = consent.version, health_consent = consent.health_accepted && personalization,
                 health_consent_version = consent.health?.version.takeIf { consent.health_accepted && personalization },
                 conversation_id = sessionId, tone = tone, personalization_enabled = personalization,
                 selected_interests = if (personalization) interests else null, context = context,
                 attachment_ids = attachmentIds.takeIf { it.isNotEmpty() })
-            if (AndroidAssistantWithdrawalStore().pending(currentUser.uid)) return@withContext AssistantResult.ConsentRequired
-            request = applyAssistantHealthPrivacy(request, AndroidAssistantWithdrawalStore().healthBlocked(currentUser.uid))
-            kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            check(com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid == currentUser.uid)
-            var response = api.ask("Bearer $token", request)
-
-            // Handle 401 token refresh (max 1 retry)
-            if (response.code() == 401) {
-                try {
-                    token = currentUser.getIdToken(true).await()?.token
-                } catch (e: CancellationException) { throw e }
-                catch (e: Exception) {
-                    token = null
-                }
-                if (!token.isNullOrBlank()) {
-                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                    check(com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid == currentUser.uid)
-                    if (AndroidAssistantWithdrawalStore().pending(currentUser.uid)) return@withContext AssistantResult.ConsentRequired
-                    request = applyAssistantHealthPrivacy(request, AndroidAssistantWithdrawalStore().healthBlocked(currentUser.uid))
-                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                    check(com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid == currentUser.uid)
-                    response = api.ask("Bearer $token", request)
-                }
-            }
+            val withdrawal = AndroidAssistantWithdrawalStore()
+            val response = assistantAskExchange(currentUser.uid, request,
+                currentOwner = { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid },
+                token = { refresh ->
+                    try { currentUser.getIdToken(refresh).await()?.token }
+                    catch (cancel: CancellationException) { throw cancel }
+                    catch (_: Exception) { null }
+                }, pendingWithdrawal = { withdrawal.pending(currentUser.uid) },
+                healthBlocked = { withdrawal.healthBlocked(currentUser.uid) },
+                personalizationEnabled = {
+                    com.havamania.ui.theme.ThemeManager.getAssistantPreferences(
+                        com.google.firebase.FirebaseApp.getInstance().applicationContext, currentUser.uid)
+                        .first().personalizationEnabled
+                }, send = { authorization, body -> api.ask(authorization, body) })
 
             if (!response.isSuccessful) {
                 val code = response.code()
@@ -230,6 +180,10 @@ if (BuildConfig.DEBUG) {
             }
             AssistantResult.Success(content, body?.message_id, body?.disclaimer)
 
+        } catch (_: AssistantConsentRequiredException) {
+            AssistantResult.ConsentRequired
+        } catch (_: AssistantTokenUnavailable) {
+            AssistantResult.ConfigurationError
         } catch (e: CancellationException) {
             throw e
         } catch (e: PhotosDisabledException) {

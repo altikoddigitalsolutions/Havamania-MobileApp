@@ -30,6 +30,7 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
@@ -599,8 +600,9 @@ fun ThemeSelectionDialog(currentTheme: AppTheme, onThemeSelected: (AppTheme) -> 
         text = "",
         confirmText = "Kapat",
         onConfirm = onDismiss,
+        scrollableContent = true,
         content = {
-            Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
+            Column {
                 AppTheme.entries.forEach { theme ->
                     Row(
                         modifier = Modifier.fillMaxWidth().selectable(selected = theme == currentTheme,
@@ -610,7 +612,7 @@ fun ThemeSelectionDialog(currentTheme: AppTheme, onThemeSelected: (AppTheme) -> 
                     ) {
                         RadioButton(selected = theme == currentTheme, onClick = null)
                         Spacer(modifier = Modifier.width(12.dp))
-                        Text(theme.title, color = themeColors.textPrimary)
+                        Text(theme.title, color = themeColors.textPrimary, modifier = Modifier.weight(1f))
                     }
                 }
             }
@@ -627,8 +629,9 @@ fun LanguageSelectionDialog(currentLanguage: String, onLanguageSelected: (String
         text = "Uygulama şu anda Türkçe olarak kullanılabilir.",
         confirmText = "Kapat",
         onConfirm = onDismiss,
+        scrollableContent = true,
         content = {
-            Column(modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+            Column {
                 listOf("TR" to "Türkçe", "EN" to "English").forEach { (code, name) ->
                     val enabled = AppLanguageSupport.isSupported(code)
                     val selected = enabled && code == AppLanguageSupport.resolve(currentLanguage)
@@ -663,8 +666,9 @@ fun ToneSelectionDialog(currentTone: AssistantTone, onToneSelected: (AssistantTo
         text = "",
         confirmText = "Kapat",
         onConfirm = onDismiss,
+        scrollableContent = true,
         content = {
-            Column(modifier = Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
+            Column {
                 AssistantTone.entries.forEach { tone ->
                     Row(
                         modifier = Modifier.fillMaxWidth().selectable(selected = tone == currentTone,
@@ -674,7 +678,7 @@ fun ToneSelectionDialog(currentTone: AssistantTone, onToneSelected: (AssistantTo
                     ) {
                         RadioButton(selected = tone == currentTone, onClick = null)
                         Spacer(modifier = Modifier.width(12.dp))
-                        Column {
+                        Column(Modifier.weight(1f)) {
                             Text(tone.title, fontWeight = FontWeight.Bold, color = themeColors.textPrimary)
                             Text(tone.description, style = MaterialTheme.typography.bodySmall, color = themeColors.textSecondary)
                         }
@@ -697,18 +701,23 @@ fun AccountDeleteDialog(onDismiss: () -> Unit, onConfirm: (String) -> Unit, busy
         title = "Hesabımı Sil",
         text = "Hesabınız, verileriniz ve analizleriniz kalıcı olarak silinecektir. Devam etmek için şifrenizi girin ve 'SİL' yazın.",
         confirmText = "HESABI SİL",
+        dismissText = "Vazgeç",
+        dismissEnabled = !busy,
         confirmColor = themeColors.error,
         confirmEnabled = !busy && confirmText == "SİL" && password.isNotBlank(),
         onConfirm = { onConfirm(password) },
+        scrollableContent = true,
         content = {
             Column(modifier = Modifier.padding(top = 16.dp)) {
                 if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                error?.let { Text(it, color = themeColors.error) }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 OutlinedTextField(
                     value = password,
                     onValueChange = { password = it },
                     label = { Text("Şifre") },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().testTag("account-delete-password"),
+                    enabled = !busy,
+                    singleLine = true,
                     visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                     shape = RoundedCornerShape(themeStyles.radiusSmall)
                 )
@@ -717,7 +726,9 @@ fun AccountDeleteDialog(onDismiss: () -> Unit, onConfirm: (String) -> Unit, busy
                     value = confirmText,
                     onValueChange = { confirmText = it },
                     label = { Text("Onaylamak için 'SİL' yazın") },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().testTag("account-delete-confirmation"),
+                    enabled = !busy,
+                    singleLine = true,
                     shape = RoundedCornerShape(themeStyles.radiusSmall),
                     placeholder = { Text("SİL") }
                 )

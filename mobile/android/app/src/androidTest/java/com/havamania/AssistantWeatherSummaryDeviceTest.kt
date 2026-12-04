@@ -158,7 +158,7 @@ class AssistantWeatherSummaryDeviceTest {
                 Scaffold(bottomBar = {
                     ChatInput(draft.value, { draft.value = it }, { sent.add(it); draft.value = "" },
                         isSending = false, c = colors, s = HavamaniaStyles())
-                }) {}
+                }) { padding -> Box(Modifier.padding(padding)) }
             }
         }
         val decor = compose.activity.window.decorView

@@ -36,8 +36,9 @@ def test_client_query_cannot_bypass_weather_quota(client, overrides):
 
 def test_window_expires_at_boundary_and_returns_wait_time(monkeypatch):
     from types import SimpleNamespace
-    from starlette.requests import Request
+
     from fastapi import HTTPException
+    from starlette.requests import Request
     clock = [100.0]
     monkeypatch.setattr(rate_limit, "time", SimpleNamespace(monotonic=lambda: clock[0]))
     monkeypatch.setattr(rate_limit, "_MAX_REQUESTS", 2)
@@ -54,6 +55,7 @@ def test_window_expires_at_boundary_and_returns_wait_time(monkeypatch):
 
 def test_concurrent_requests_cannot_overbook_same_client(monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
+
     from fastapi import HTTPException
     from starlette.requests import Request
     monkeypatch.setattr(rate_limit, "_MAX_REQUESTS", 5)
@@ -72,8 +74,9 @@ def test_concurrent_requests_cannot_overbook_same_client(monkeypatch):
 
 def test_capacity_does_not_evict_live_quota_and_recovers_after_expiry(monkeypatch):
     from types import SimpleNamespace
-    from starlette.requests import Request
+
     from fastapi import HTTPException
+    from starlette.requests import Request
     clock = [100.0]
     monkeypatch.setattr(rate_limit, "time", SimpleNamespace(monotonic=lambda: clock[0]))
     monkeypatch.setattr(rate_limit, "_MAX_TRACKED_KEYS", 2)
@@ -94,7 +97,7 @@ def test_capacity_does_not_evict_live_quota_and_recovers_after_expiry(monkeypatc
 
 def test_weather_routes_share_quota(client, monkeypatch):
     monkeypatch.setattr(rate_limit, "_MAX_REQUESTS", 1)
-    monkeypatch.setattr(weather_service, "get_daily", lambda **kwargs: dict(
-        location={}, provider="local-test", days=1, items=[]))
+    monkeypatch.setattr(weather_service, "get_daily", lambda **kwargs: {
+        "location": {}, "provider": "local-test", "days": 1, "items": []})
     assert client.get("/v1/weather/current?lat=41&lon=29").status_code == 200
     assert client.get("/v1/weather/daily?lat=41&lon=29&days=1").status_code == 429

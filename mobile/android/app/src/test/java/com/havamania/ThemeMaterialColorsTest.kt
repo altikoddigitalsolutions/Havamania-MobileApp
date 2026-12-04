@@ -44,4 +44,25 @@ class ThemeMaterialColorsTest {
                 assertEquals(colors.accent, ThemeManager.getColorScheme(theme).primary)
         }
     }
+    @Test fun dialogActionsRemainReadableOnEveryThemeSurface() {
+        for (theme in themes) {
+            val colors = ThemeFactory.createColors(theme)
+            val dismiss = themeActionColor(colors.textSecondary, colors.surface)
+            assertTrue("$theme dismiss action", themeColorContrast(dismiss, colors.surface) >= 4.5f)
+            for (fill in listOf(colors.accent, colors.error)) {
+                val palette = themeButtonPalette(listOf(fill, fill), colors.onAccent)
+                for (stop in palette.stops)
+                    assertTrue("$theme dialog confirmation", themeColorContrast(stop, palette.content) >= 4.5f)
+            }
+        }
+    }
+    @Test fun dialogControlsUseReadableSurfaceRolesInAllThemes() {
+        for (theme in themes) {
+            val c = ThemeFactory.createColors(theme)
+            val s = dialogMaterialColorsFor(c)
+            for (action in listOf(s.primary, s.secondary, s.tertiary, s.error))
+                assertTrue("$theme dialog action", themeColorContrast(action, c.surface) >= 4.5f)
+            assertTrue("$theme dialog filled button", themeColorContrast(s.primary, s.onPrimary) >= 4.5f)
+        }
+    }
 }

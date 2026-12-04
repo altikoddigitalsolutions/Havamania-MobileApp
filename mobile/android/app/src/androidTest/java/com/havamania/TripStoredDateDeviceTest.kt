@@ -36,7 +36,7 @@ class TripStoredDateDeviceTest {
    db.close()
    val sqlite=android.database.sqlite.SQLiteDatabase.openDatabase(context.getDatabasePath(name).path,null,android.database.sqlite.SQLiteDatabase.OPEN_READWRITE)
    try { stripTripDateIsoColumnsForLegacyFixture(sqlite);sqlite.version=23 } finally { sqlite.close() }
-   db=Room.databaseBuilder(context,WeatherDatabase::class.java,name).addMigrations(WeatherDatabase.MIGRATION_23_24).build()
+   db=Room.databaseBuilder(context,WeatherDatabase::class.java,name).addMigrations(WeatherDatabase.MIGRATION_23_24, WeatherDatabase.MIGRATION_24_25).build()
    val migrated=db.weatherDao().getTravelPlanById("trip","A")!!
    assertEquals("2026-11-26",migrated.startDateIso);assertEquals(before,migrated.updatedAt);assertEquals("Keep note",migrated.userNote)
    assertEquals(queued,db.weatherDao().pendingTripUploads("A").single());db.close()

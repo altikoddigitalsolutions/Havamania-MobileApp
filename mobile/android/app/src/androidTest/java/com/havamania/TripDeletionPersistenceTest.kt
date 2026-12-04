@@ -79,7 +79,7 @@ class TripDeletionPersistenceTest {
                 sqlite.version = 20
             } finally { sqlite.close() }
             database = Room.databaseBuilder(context, WeatherDatabase::class.java, name)
-                .addMigrations(WeatherDatabase.MIGRATION_20_21, WeatherDatabase.MIGRATION_21_22, WeatherDatabase.MIGRATION_22_23, WeatherDatabase.MIGRATION_23_24).build()
+                .addMigrations(WeatherDatabase.MIGRATION_20_21, WeatherDatabase.MIGRATION_21_22, WeatherDatabase.MIGRATION_22_23, WeatherDatabase.MIGRATION_23_24, WeatherDatabase.MIGRATION_24_25).build()
             val dao = database.weatherDao()
             assertEquals("İzmir", dao.getTravelPlanByIdRaw("kept")?.city)
             dao.enqueueTripDeletion(TripDeletionRequest("A", "kept"))

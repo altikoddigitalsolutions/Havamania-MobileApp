@@ -228,7 +228,7 @@ data class AiHistorySummary(
     val pendingUpload: Boolean
 )
 
-data class AiHistoryVersion(val userId: String, val timestamp: Long, val updatedAt: Long, val pendingUpload: Boolean)
+data class AiHistoryVersion(val userId: String, val timestamp: Long, val updatedAt: Long, val pendingUpload: Boolean, val syncedUpdatedAt: Long? = null)
 
 /** Empty recordId means the entire user's history. Kept until remote acknowledgement. */
 @Entity(tableName = "ai_history_deletions", primaryKeys = ["userId", "recordId"])
@@ -337,7 +337,7 @@ interface WeatherDao {
     @Query("SELECT * FROM ai_history WHERE id = :id AND userId = :uid LIMIT 1")
     suspend fun getAiHistoryItem(id: String, uid: String): AiHistoryEntity?
 
-    @Query("SELECT userId, timestamp, updatedAt, pendingUpload FROM ai_history WHERE id = :id LIMIT 1")
+    @Query("SELECT userId, timestamp, updatedAt, pendingUpload, syncedUpdatedAt FROM ai_history WHERE id = :id LIMIT 1")
     suspend fun getAiHistoryVersion(id: String): AiHistoryVersion?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -360,10 +360,30 @@ interface WeatherDao {
         check(previousVersion < Long.MAX_VALUE) { "History revision cannot advance" }
         val revision = item.copy(
             timestamp = existing?.timestamp ?: item.timestamp,
-            updatedAt = maxOf(item.updatedAt, previousVersion + 1L)
+            updatedAt = maxOf(item.updatedAt, previousVersion + 1L),
+            syncedUpdatedAt = existing?.syncedUpdatedAt
         )
         insertAiHistory(revision)
         return revision
+    }
+
+    @Transaction
+    suspend fun resolveReviewedHistory(local: AiHistoryEntity, remote: AiHistoryEntity,
+        useDevice: Boolean): AiHistoryEntity {
+        if (isDeletedAccountHash(accountOwnerHash(local.userId)) || hasHistoryDeletion(local.userId, local.id) ||
+            !local.pendingUpload || getAiHistoryItem(local.id, local.userId) != local ||
+            remote.userId != local.userId || remote.id != local.id) throw HistoryReviewChanged()
+        val resolved = reviewedHistorySelection(local, remote, useDevice)
+        insertAiHistory(resolved)
+        return resolved
+    }
+
+    @Transaction
+    suspend fun confirmReviewedHistoryUpload(expected: AiHistoryEntity): Boolean {
+        if (isDeletedAccountHash(accountOwnerHash(expected.userId)) || hasHistoryDeletion(expected.userId, expected.id) ||
+            !expected.pendingUpload || getAiHistoryItem(expected.id, expected.userId) != expected) return false
+        acknowledgeAiHistory(expected.id, expected.userId, expected.updatedAt)
+        return true
     }
 
     @Query("DELETE FROM ai_history WHERE id = :id AND userId = :uid")
@@ -486,11 +506,17 @@ interface WeatherDao {
 
     /** Full, server-confirmed collection only. Unknown/local-only records are retained. */
     @Transaction
-    suspend fun reconcileAiHistory(uid: String, items: List<AiHistoryEntity>, serverIds: Set<String>) {
+    suspend fun reconcileAiHistory(uid: String, items: List<AiHistoryEntity>, serverIds: Set<String>, allowAbsence: Boolean = true) {
         if (isDeletedAccountHash(accountOwnerHash(uid))) return
         items.filter { it.userId == uid }.forEach { mergeAiHistory(it.copy(syncedUpdatedAt = it.updatedAt, pendingUpload = false)) }
+        if (!allowAbsence) return
         getAcknowledgedAiHistoryIds(uid).forEach { id ->
-            if (id !in serverIds) deleteAiHistory(id, uid)
+            if (id !in serverIds && !hasHistoryDeletion(uid, id)) {
+                // Server-confirmed absence of an acknowledged mirror must survive stale snapshots.
+                // This completed local fence does not infer a new platform deletion request.
+                markRemoteHistoryForDeletion(uid, listOf(id))
+                deleteAiHistory(id, uid)
+            }
         }
     }
 
@@ -594,7 +620,7 @@ data class TripDeletionRequest(val userId: String, val recordId: String, val com
 @Entity(tableName = "trip_uploads", primaryKeys = ["userId", "recordId"])
 data class TripUploadRequest(val userId: String, val recordId: String, val revision: Long)
 
-@Database(entities = [WeatherCacheEntity::class, TravelPlanEntity::class, AiHistoryEntity::class, HistoryDeletionRequest::class, TripDeletionRequest::class, TripUploadRequest::class, WeatherAccountDeletion::class], version = 24, exportSchema = false)
+@Database(entities = [WeatherCacheEntity::class, TravelPlanEntity::class, AiHistoryEntity::class, HistoryDeletionRequest::class, TripDeletionRequest::class, TripUploadRequest::class, WeatherAccountDeletion::class], version = 25, exportSchema = false)
 @TypeConverters(ChatTypeConverters::class)
 abstract class WeatherDatabase : RoomDatabase() {
     abstract fun weatherDao(): WeatherDao
@@ -724,6 +750,21 @@ abstract class WeatherDatabase : RoomDatabase() {
             }
         }
 
+        /** Revisit pre-platform acknowledgements once; retained tombstones still hide the records. */
+        val MIGRATION_24_25 = object : Migration(24, 25) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("""
+                    UPDATE ai_history_deletions SET completed = 0
+                    WHERE completed = 1 AND userId <> 'legacy' AND length(trim(userId)) > 0
+                      AND length(recordId) = 36
+                      AND substr(recordId, 9, 1) = '-' AND substr(recordId, 14, 1) = '-'
+                      AND substr(recordId, 19, 1) = '-' AND substr(recordId, 24, 1) = '-'
+                      AND length(replace(recordId, '-', '')) = 32
+                      AND lower(replace(recordId, '-', '')) NOT GLOB '*[^0-9a-f]*'
+                """.trimIndent())
+            }
+        }
+
         fun getDatabase(context: android.content.Context): WeatherDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -731,7 +772,7 @@ abstract class WeatherDatabase : RoomDatabase() {
                     WeatherDatabase::class.java,
                     "weather_database"
                 )
-                .addMigrations(MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24)
+                .addMigrations(MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25)
                 .build()
                 INSTANCE = instance
                 instance

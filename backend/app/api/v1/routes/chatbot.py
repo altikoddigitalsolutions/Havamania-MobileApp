@@ -3,10 +3,10 @@ from datetime import UTC, datetime
 from math import ceil
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, Header, Response, Request
+from fastapi import APIRouter, Depends, Header, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -253,7 +253,8 @@ def _ask(
         reservation = (
             chatbot_usage_service.retry_request(db, existing.id, user_id, daily_limit)
             if existing
-            else chatbot_usage_service.reserve_request(db, user_id, daily_limit, request_id)
+            else chatbot_usage_service.reserve_request(db, user_id, daily_limit, request_id,
+                input_hash=fingerprint, platform_payload=wire)
         )
     except ChatbotAccountUnavailable:
         return _deletion_response()
@@ -282,17 +283,8 @@ def _ask(
             },
         )
 
-    if not existing:
-        db.execute(
-            update(ChatbotRequest)
-            .where(ChatbotRequest.id == reservation)
-            .values(
-                input_hash=fingerprint,
-                platform_payload=wire,
-                replay_until=int(epoch_time.time()) + 86400,
-            )
-        )
-        db.commit()
+    # New requests persist their conversation and replay body atomically with quota
+    # reservation. A concurrent deletion can therefore invalidate them before this lock.
 
     try:
         # reserve_request commits. Reacquire the user row lock before network I/O;
@@ -456,11 +448,12 @@ async def upload_assistant_photo(
     app_version: str | None = Header(None, alias="X-App-Version", max_length=40),
 ):
     from starlette.concurrency import run_in_threadpool
+
     from app.services.assistant_upload import (
         MAX_BODY_BYTES,
-        parse_photo,
-        check_upload_rate,
         _upload_slots,
+        check_upload_rate,
+        parse_photo,
         read_photo_body,
     )
 

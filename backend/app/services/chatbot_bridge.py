@@ -7,7 +7,7 @@ from pydantic import ValidationError
 
 from app.core.config import get_settings
 from app.core.observability import mark_chatbot_timeout
-from app.schemas.chatbot import PlatformChatbotReply, AssistantAttachmentReceipt
+from app.schemas.chatbot import AssistantAttachmentReceipt, PlatformChatbotReply
 
 settings = get_settings()
 logger = logging.getLogger(__name__)

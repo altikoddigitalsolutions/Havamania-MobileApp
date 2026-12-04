@@ -34,7 +34,8 @@ class ChatbotAskRequest(BaseModel):
         if value is None:
             return None
         if not isinstance(value, list):
-            raise ValueError("Attachment IDs must be a list")
+            # Pydantic converts ValueError to validation errors; TypeError would escape.
+            raise ValueError("Attachment IDs must be a list")  # noqa: TRY004
         return sorted({UUID(str(item)) for item in value}, key=str) or None
 
     @field_validator("question")

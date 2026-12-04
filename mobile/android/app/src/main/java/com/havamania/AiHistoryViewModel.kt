@@ -117,6 +117,7 @@ class AiHistoryViewModel(application: Application) : AndroidViewModel(applicatio
         uploadRunner.start(
             onStart = { _uploadError.value = null; deletionRecoveryCompletion.reset() },
             operation = { uid ->
+                var conflict: HistoryUploadConflict? = null
                 mutationMutex.withLock {
                     val requests = dao.getHistoryDeletions(uid)
                     ensureHistoryOwner(uid)
@@ -129,20 +130,21 @@ class AiHistoryViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                     // From here onward failures belong to uploads, not background deletion recovery.
                     deletionRecoveryCompletion.reset()
-                    for (id in dao.getPendingAiHistoryIds(uid)) {
+                    conflict = runHistoryUploadBatch(dao.getPendingAiHistoryIds(uid)) upload@ { id ->
                         coroutineContext.ensureActive()
-                        if (_deleting.value || uid != currentUid) break
-                        // Re-read under the operation lock; a cancelled deletion must not be resurrected.
-                        val pending = dao.getAiHistoryItem(id, uid) ?: continue
-                        if (!pending.pendingUpload || uid == "legacy") continue
+                        if (_deleting.value || uid != currentUid) throw CancellationException("History session changed")
+                        val pending = dao.getAiHistoryItem(id, uid) ?: return@upload
+                        if (!pending.pendingUpload || uid == "legacy") return@upload
                         uploadHistory(pending)
                     }
                 }
+                if (uid != "legacy") observeFirestoreHistory(uid)
                 loadHistoryForUid(uid)
+                conflict?.let { throw it }
             },
             onSuccess = {},
             onError = {
-                _uploadError.value = if (it is HistoryDeletionWaiting) it.message
+                _uploadError.value = if (it is HistoryDeletionWaiting || it is HistoryUploadConflict) it.message
                     else "Bekleyen kayıt veya silme işlemleri tamamlanamadı. Tekrar deneyebilirsin."
                 loadHistory()
             }
@@ -154,14 +156,80 @@ class AiHistoryViewModel(application: Application) : AndroidViewModel(applicatio
         check(uid == currentUid)
     }
 
-    private suspend fun uploadHistory(item: AiHistoryEntity) {
+    private suspend fun uploadHistory(item: AiHistoryEntity, reviewedRemote: AiHistoryEntity? = null) {
         ensureHistoryOwner(item.userId)
-        com.google.firebase.firestore.FirebaseFirestore.getInstance()
-            .collection("users").document(item.userId).collection("ai_history")
-            .document(item.id).set(item).await()
-        ensureHistoryOwner(item.userId)
-        dao.acknowledgeAiHistory(item.id, item.userId, item.updatedAt)
+        HistorySnapshotWrites.fence.write {
+            val job = coroutineContext[Job]
+            uploadHistoryTransaction(com.google.firebase.firestore.FirebaseFirestore.getInstance(), item,
+                checkOwner = {
+                    if (job?.isActive != true || item.userId != currentUid)
+                        throw CancellationException("History upload session changed")
+                }, reviewedRemote = reviewedRemote)
+            ensureHistoryOwner(item.userId)
+            dao.acknowledgeAiHistory(item.id, item.userId, item.updatedAt)
+        }
     }
+
+    private val conflictController = HistoryConflictController(viewModelScope, { currentUid },
+        read = { uid, id ->
+            mutationMutex.withLock {
+                ensureHistoryOwner(uid)
+                val local = dao.getAiHistoryItem(id, uid) ?: throw HistoryReviewChanged()
+                if (!local.pendingUpload || dao.hasHistoryDeletion(uid, id)) throw HistoryReviewChanged()
+                val job = coroutineContext[Job]
+                val remote = readHistoryRemote(com.google.firebase.firestore.FirebaseFirestore.getInstance(), uid, id) {
+                    if (job?.isActive != true || uid != currentUid) throw CancellationException("History session changed")
+                }
+                ensureHistoryOwner(uid)
+                if (dao.getAiHistoryItem(id, uid) != local) throw HistoryReviewChanged()
+                HistoryConflictReview(local, remote)
+            }
+        }, resolve = { uid, review, choice ->
+            if (uid != review.local.userId) throw CancellationException("History owner changed")
+            mutationMutex.withLock {
+                ensureHistoryOwner(uid)
+                val remote = review.remote ?: throw HistoryReviewChanged()
+                if (choice == HistoryConflictChoice.CLOUD) {
+                    val job = coroutineContext[Job]
+                    val latest = readHistoryRemote(com.google.firebase.firestore.FirebaseFirestore.getInstance(), uid, remote.id) {
+                        if (job?.isActive != true || uid != currentUid) throw CancellationException("History session changed")
+                    }
+                    if (!historyContentEquals(latest, remote)) throw HistoryReviewChanged()
+                    ensureHistoryOwner(uid)
+                    HistorySnapshotWrites.fence.write {
+                        dao.resolveReviewedHistory(review.local, remote, false)
+                    }
+                } else {
+                    val prepared = dao.resolveReviewedHistory(review.local, remote, true)
+                    uploadHistory(prepared, remote)
+                }
+            }
+        }, onDone = {
+            if (_uploadError.value == HistoryUploadConflict().message) _uploadError.value = null
+            observeFirestoreHistory(currentUid)
+            loadHistory()
+        }, verify = { uid, review, choice ->
+            mutationMutex.withLock {
+                if (uid != review.local.userId) throw CancellationException("History owner changed")
+                ensureHistoryOwner(uid)
+                val job = coroutineContext[Job]
+                verifyHistoryResolution(review, choice,
+                    readLocal = {
+                        if (dao.isDeletedAccountHash(accountOwnerHash(uid)) || dao.hasHistoryDeletion(uid, review.local.id)) null
+                        else dao.getAiHistoryItem(review.local.id, uid)
+                    }, readRemote = {
+                        readHistoryRemote(com.google.firebase.firestore.FirebaseFirestore.getInstance(), uid, review.local.id) {
+                            if (job?.isActive != true || uid != currentUid) throw CancellationException("History owner changed")
+                        }
+                    }, acknowledge = { expected ->
+                        if (!dao.confirmReviewedHistoryUpload(expected)) throw HistoryReviewChanged()
+                    }, checkOwner = { ensureHistoryOwner(uid) })
+            }
+        }, onUnconfirmed = { loadHistory() })
+    internal val conflictState = conflictController.state
+    fun reviewHistory(id: String) { if (currentUid != "legacy" && !_deleting.value && !_uploading.value) conflictController.open(id) }
+    fun closeHistoryReview() = conflictController.close()
+    internal fun chooseHistoryVersion(choice: HistoryConflictChoice) = conflictController.choose(choice)
 
     private val authListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
         val newUid = firebaseAuth.currentUser?.uid ?: "legacy"
@@ -175,6 +243,7 @@ class AiHistoryViewModel(application: Application) : AndroidViewModel(applicatio
         deletionCompletion.reset()
         deletionRecoveryCompletion.reset()
         saveController.reset()
+        conflictController.close()
         retryDelete = null
         _deleteError.value = null
         _detailOwner.value = newUid
@@ -211,6 +280,7 @@ class AiHistoryViewModel(application: Application) : AndroidViewModel(applicatio
         deletionCompletion.reset()
         deletionRecoveryCompletion.reset()
         saveController.reset()
+        conflictController.close()
         retryDelete = null
         _deleteError.value = null
     }
@@ -245,6 +315,7 @@ class AiHistoryViewModel(application: Application) : AndroidViewModel(applicatio
                     return@addSnapshotListener
                 }
                 if (snapshot != null) {
+                    val writeStamp = HistorySnapshotWrites.fence.capture()
                     accountTasks.launch launch@ {
                         if (!isCurrentObservation()) return@launch
                         historyMutex.withLock {
@@ -252,6 +323,7 @@ class AiHistoryViewModel(application: Application) : AndroidViewModel(applicatio
                             if (!isCurrentObservation()) return@launch
                             // Cache/latency-compensated events cannot establish server absence.
                             if (!snapshot.metadata.isFromCache && !snapshot.metadata.hasPendingWrites()) {
+                                var confirmsAbsence = false
                                 try {
                                     val documents = snapshot.documents
                                     val items = documents.map { doc ->
@@ -259,7 +331,13 @@ class AiHistoryViewModel(application: Application) : AndroidViewModel(applicatio
                                             "History document could not be decoded"
                                         }.copy(id = doc.id, userId = uid)
                                     }
-                                    dao.reconcileAiHistory(uid, items, documents.map { it.id }.toSet())
+                                    mutationMutex.withLock {
+                                        coroutineContext.ensureActive()
+                                        if (!isCurrentObservation()) return@launch
+                                        confirmsAbsence = HistorySnapshotWrites.fence.accepts(writeStamp)
+                                        dao.reconcileAiHistory(uid, items, documents.map { it.id }.toSet(),
+                                            allowAbsence = confirmsAbsence)
+                                    }
                                 } catch (cancelled: CancellationException) {
                                     throw cancelled
                                 } catch (_: Exception) {
@@ -269,7 +347,7 @@ class AiHistoryViewModel(application: Application) : AndroidViewModel(applicatio
                                 }
                                 coroutineContext.ensureActive()
                                 if (!isCurrentObservation()) return@launch
-                                _confirmedEmptyOwner.value = if (snapshot.isEmpty) uid else null
+                                _confirmedEmptyOwner.value = if (confirmsAbsence && snapshot.isEmpty) uid else null
                             }
 
                         }
@@ -332,6 +410,7 @@ class AiHistoryViewModel(application: Application) : AndroidViewModel(applicatio
                 loadHistoryForUid(uid)
                 if (uid != "legacy") {
                     uploadHistory(item)
+                    observeFirestoreHistory(uid)
                 }
                 coroutineContext.ensureActive()
                 loadHistoryForUid(uid)

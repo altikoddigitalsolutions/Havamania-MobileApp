@@ -2,6 +2,8 @@ package com.havamania.ui.theme
 
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -52,72 +54,81 @@ fun HavamaniaDialog(
     icon: ImageVector? = null,
     confirmEnabled: Boolean = true,
     dismissEnabled: Boolean = true,
+    scrollableContent: Boolean = false,
     content: @Composable (() -> Unit)? = null
 ) {
     val themeColors = HavamaniaTheme.colors
     val themeStyles = HavamaniaTheme.styles
 
-    AlertDialog(
-        onDismissRequest = if (dismissEnabled) onDismissRequest else ({}),
-        containerColor = themeColors.surface,
-        titleContentColor = themeColors.textPrimary,
-        textContentColor = themeColors.textSecondary,
-        icon = icon?.let { { Icon(it, null, tint = confirmColor, modifier = Modifier.size(32.dp)) } },
-        title = {
-            Text(
-                text = title,
-                style = HavamaniaTheme.typography.cardTitle.copy(fontWeight = FontWeight.ExtraBold),
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth()
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                if (text.isNotBlank()) {
-                    Text(
-                        text = text,
-                        style = HavamaniaTheme.typography.bodyMedium,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                if (content != null) {
-                    if (text.isNotBlank()) Spacer(Modifier.height(16.dp))
-                    content()
-                }
-            }
-        },
-        confirmButton = {
-            HavamaniaPrimaryButton(
-                text = confirmText,
-                enabled = confirmEnabled,
-                onClick = onConfirm,
-                height = 44.dp,
-                fillMaxWidth = false,
-                modifier = Modifier.padding(horizontal = 8.dp)
-            )
-        },
-        dismissButton = if (dismissText != null) {
-            {
-                TextButton(
-                    enabled = dismissEnabled,
-                    onClick = onDismissRequest,
-                    modifier = Modifier.minimumInteractiveComponentSize()
+    MaterialTheme(colorScheme = dialogMaterialColorsFor(themeColors)) {
+        AlertDialog(
+            onDismissRequest = if (dismissEnabled) onDismissRequest else ({}),
+            containerColor = themeColors.surface,
+            titleContentColor = themeColors.textPrimary,
+            textContentColor = themeColors.textSecondary,
+            icon = icon?.let { { Icon(it, null, tint = confirmColor, modifier = Modifier.size(32.dp)) } },
+            title = {
+                Text(
+                    text = title,
+                    style = HavamaniaTheme.typography.cardTitle.copy(fontWeight = FontWeight.ExtraBold),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth().then(
+                        if (scrollableContent) Modifier.verticalScroll(rememberScrollState()) else Modifier
+                    ),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text(
-                        text = dismissText,
-                        color = themeColors.textMuted,
-                        style = HavamaniaTheme.typography.label,
-                        letterSpacing = 1.sp
-                    )
+                    if (text.isNotBlank()) {
+                        Text(
+                            text = text,
+                            style = HavamaniaTheme.typography.bodyMedium,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (content != null) {
+                        if (text.isNotBlank()) Spacer(Modifier.height(16.dp))
+                        content()
+                    }
                 }
-            }
-        } else null,
-        shape = RoundedCornerShape(themeStyles.radiusLarge)
-    )
+            },
+            confirmButton = {
+                HavamaniaPrimaryButton(
+                    text = confirmText,
+                    enabled = confirmEnabled,
+                    onClick = onConfirm,
+                    height = 44.dp,
+                    fillMaxWidth = false,
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                    containerColor = confirmColor.takeUnless { it == themeColors.accent }
+                )
+            },
+            dismissButton = if (dismissText != null) {
+                {
+                    TextButton(
+                        enabled = dismissEnabled,
+                        onClick = onDismissRequest,
+                        colors = ButtonDefaults.textButtonColors(
+                            contentColor = themeActionColor(themeColors.textSecondary, themeColors.surface),
+                            disabledContentColor = themeColors.textSecondary.copy(alpha = 0.38f)
+                        ),
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Text(
+                            text = dismissText,
+                            style = HavamaniaTheme.typography.label,
+                            letterSpacing = 1.sp
+                        )
+                    }
+                }
+            } else null,
+            shape = RoundedCornerShape(themeStyles.radiusLarge)
+        )
+    }
 }
 
 /**
@@ -235,7 +246,8 @@ fun HavamaniaPrimaryButton(
     enabled: Boolean = true,
     isLoading: Boolean = false,
     height: Dp = 56.dp,
-    fillMaxWidth: Boolean = true
+    fillMaxWidth: Boolean = true,
+    containerColor: Color? = null
 ) {
     val colors = HavamaniaTheme.colors
     val themeStyles = HavamaniaTheme.styles
@@ -254,7 +266,8 @@ fun HavamaniaPrimaryButton(
         label = "glow"
     )
 
-    val gradientStops = colors.buttonGradient?.takeIf { it.isNotEmpty() } ?: listOf(colors.accent, colors.accent)
+    val gradientStops = containerColor?.let { listOf(it, it) }
+        ?: colors.buttonGradient?.takeIf { it.isNotEmpty() } ?: listOf(colors.accent, colors.accent)
     val palette = remember(gradientStops, colors.onAccent) { themeButtonPalette(gradientStops, colors.onAccent) }
     val foreground = if (enabled) palette.content else colors.textSecondary
     val backgroundBrush = remember(enabled, isLoading, palette.stops, colors.surface) {

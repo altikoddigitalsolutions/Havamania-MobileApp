@@ -471,3 +471,57 @@ def test_postgres_platform_replay_parallel_requests_cache_once_and_expire(pg_sch
         db.delete(db.get(User, uid))
         db.commit()
         assert db.scalar(select(ChatbotRequest)) is None
+
+
+def test_postgres_delete_after_reservation_cannot_recreate_conversation(pg_schema, assistant_texts, monkeypatch):
+    from app.api.v1.routes import assistant_photos, chatbot
+    from app.models.chatbot_request import ChatbotRequest
+    from app.models.chatbot_usage_daily import ChatbotUsageDaily
+    from app.models.user import User
+    from app.schemas.chatbot import AssistantConsentUpdate, ChatbotAskRequest, PlatformChatbotReply
+    from app.services.assistant_consent import current_documents, save_consent
+    from app.services.assistant_conversation_delete import (
+        ConversationDeleteReceipt,
+        ConversationDeleteRequest,
+    )
+    from sqlalchemy import select
+    from sqlalchemy.orm import Session
+
+    engine, migrate = pg_schema
+    migrate()
+    uid = str(uuid4())
+    conversation = uuid4()
+    with Session(engine) as db:
+        db.add(User(id=uid, email='delete-race@example.invalid', password_hash='unused'))
+        db.commit()
+        doc, _ = current_documents()
+        save_consent(db, uid, AssistantConsentUpdate(assistant_accepted=True,
+            consent_version=doc['version'], consent_hash=doc['hash']))
+    model_calls = []
+    class Platform:
+        def ask(self, **body):
+            model_calls.append(body)
+            return PlatformChatbotReply(answer='Must not be sent', conversation_id=conversation, message_id=uuid4())
+        def delete(self, owner, cid):
+            assert owner == uid and cid == conversation
+            return ConversationDeleteReceipt(deleted_conversations=1, deleted_photos=1)
+    platform = Platform()
+    monkeypatch.setattr(chatbot, 'chatbot_bridge_client', platform)
+    monkeypatch.setattr(assistant_photos, 'assistant_conversation_delete_client', platform)
+    original = chatbot.chatbot_usage_service.reserve_request
+    def reserve_then_delete(*args, **kwargs):
+        reservation = original(*args, **kwargs)
+        with Session(engine) as deleting:
+            response = assistant_photos.delete_conversation(
+                ConversationDeleteRequest(conversation_id=conversation), deleting.get(User, uid), deleting)
+            assert response.status_code == 200
+        return reservation
+    monkeypatch.setattr(chatbot.chatbot_usage_service, 'reserve_request', reserve_then_delete)
+    with Session(engine) as db:
+        result = chatbot._ask(ChatbotAskRequest(question='Test', request_id=uuid4(),
+            conversation_id=conversation), db.get(User, uid), db, False)
+        assert result.status_code == 409 and b'request_expired' in result.body
+        assert model_calls == []
+        row = db.scalar(select(ChatbotRequest))
+        assert row.cached_reply is None and row.platform_payload is None and row.replay_until == 0
+        assert db.scalar(select(ChatbotUsageDaily.message_count)) == 0

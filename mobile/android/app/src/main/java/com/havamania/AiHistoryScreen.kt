@@ -38,6 +38,7 @@ fun AiHistoryScreen(
     onNavigateToChat: (String) -> Unit,
     viewModel: AiHistoryViewModel = viewModel()
 ) {
+    val conflictState by viewModel.conflictState.collectAsStateWithLifecycle()
     val historyItems by viewModel.historyItems.collectAsStateWithLifecycle()
     val listStatus by viewModel.listStatus.collectAsStateWithLifecycle()
     val uploading by viewModel.uploading.collectAsStateWithLifecycle()
@@ -105,12 +106,16 @@ fun AiHistoryScreen(
                             item = item,
                             enabled = !deleting,
                             onClick = { if (!viewModel.deleting.value) onNavigateToChat(item.id) },
-                            onDelete = { if (!viewModel.deleting.value) itemToDelete = item.id }
+                            onDelete = { if (!viewModel.deleting.value) itemToDelete = item.id },
+                            onCompare = if (owner == "legacy") null else ({ viewModel.reviewHistory(item.id) }), compareEnabled = !deleting && !uploading
                         )
                     }
                 }
             }
         }
+
+        HistoryConflictDialog(conflictState, owner, viewModel::chooseHistoryVersion,
+            viewModel::reviewHistory, viewModel::closeHistoryReview)
 
         if (showDeleteConfirm) {
             HavamaniaDialog(
@@ -149,7 +154,9 @@ fun AiHistoryCard(
     item: AiHistorySummary,
     enabled: Boolean,
     onClick: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onCompare: (() -> Unit)? = null,
+    compareEnabled: Boolean = enabled
 ) {
     val themeColors = HavamaniaTheme.colors
     val dateFormat = remember { SimpleDateFormat("d MMM, HH:mm", Locale("tr")) }
@@ -221,6 +228,9 @@ fun AiHistoryCard(
                     ),
                     color = themeColors.textMuted.copy(alpha = 0.8f)
                 )
+                if (item.pendingUpload && onCompare != null) {
+                    TextButton(enabled = compareEnabled, onClick = onCompare) { Text("Sürümleri karşılaştır", color = themeColors.accent, style = HavamaniaTheme.typography.label) }
+                }
             }
 
             IconButton(onClick = onDelete, enabled = enabled, modifier = Modifier.size(48.dp)) {

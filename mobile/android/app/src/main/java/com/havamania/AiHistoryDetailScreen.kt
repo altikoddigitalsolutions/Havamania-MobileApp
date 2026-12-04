@@ -108,13 +108,19 @@ internal fun AiHistoryDetailMessages(item: AiHistoryEntity, modifier: Modifier =
 
 /** Read-only photo access for saved history; never sends a model request or modifies the record. */
 @Composable
-private fun AiHistoryDetailPhotoContent(item: AiHistoryEntity, owner: String, modifier: Modifier,
+internal fun AiHistoryDetailPhotoContent(item: AiHistoryEntity, owner: String, modifier: Modifier,
+    services: AssistantHistoryPhotoServices? = null,
     ensureVisible: suspend () -> Unit) {
     key(owner, item.id) {
         val scope = rememberCoroutineScope()
         val repository = remember { AiAssistantRepository() }
-        val consent = remember { AssistantConsentController(scope,
-            { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: "legacy" }) }
+        val consent = remember(services) { AssistantConsentController(scope,
+            services?.currentOwner ?: { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: "legacy" },
+            services?.consentGateway ?: defaultAssistantConsentGateway()) }
+        val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
+        LaunchedEffect(consent, owner) {
+            assistantPhotoPrivacyChanges(context, owner).collect { consent.onPhotoPrivacy(owner, it) }
+        }
         val consentState by consent.state.collectAsStateWithLifecycle()
         var generation by remember { mutableIntStateOf(0) }
         var blocked by remember { mutableStateOf(false) }
@@ -129,7 +135,7 @@ private fun AiHistoryDetailPhotoContent(item: AiHistoryEntity, owner: String, mo
             consent::dismiss)
         LaunchedEffect(consentState.allowed, consentState.visible) {
             if (blocked && consentState.allowed && !consentState.visible) {
-                blocked = false; generation++; retry++
+                blocked = false; retry++
             }
         }
         LaunchedEffect(item.messages, retry, blocked) {
@@ -137,7 +143,7 @@ private fun AiHistoryDetailPhotoContent(item: AiHistoryEntity, owner: String, mo
             recovery = HistoryPhotoRecovery.LOADING
             try {
                 ensureVisible()
-                val photos = repository.listHistoryPhotos(item.id, owner)
+                val photos = services?.list?.invoke(item.id, owner) ?: repository.listHistoryPhotos(item.id, owner)
                 ensureVisible()
                 recovered = recoverHistoryPhotoIds(item.messages, photos)
                 recovery = HistoryPhotoRecovery.DONE
@@ -154,7 +160,7 @@ private fun AiHistoryDetailPhotoContent(item: AiHistoryEntity, owner: String, mo
             val startGeneration = generation
             try {
                 ensureVisible()
-                val bytes = repository.readHistoryPhoto(id, variant, owner)
+                val bytes = services?.read?.invoke(id, variant, owner) ?: repository.readHistoryPhoto(id, variant, owner)
                 ensureVisible()
                 if (startGeneration != generation || blocked) throw kotlinx.coroutines.CancellationException("Photo access changed")
                 bytes
@@ -162,7 +168,15 @@ private fun AiHistoryDetailPhotoContent(item: AiHistoryEntity, owner: String, mo
                 if (error.problem == PhotoReadProblem.NOT_FOUND) unavailable.add(id)
                 throw error
             }
-        }, recovery = recovery, recover = { retry++ }, openPermissions = { consent.open() })
+        }, recovery = recovery, recover = { retry++ }, openPermissions = { consent.open() }, owner = owner, locallyBlocked = blocked)
         AiHistoryDetailMessages(item.copy(messages = recovered), modifier, photoAccess)
     }
 }
+
+/** Internal boundary used to exercise the complete history/consent UI without live mutations. */
+internal data class AssistantHistoryPhotoServices(
+    val currentOwner: () -> String,
+    val consentGateway: AssistantConsentGateway,
+    val read: suspend (String, String, String) -> ByteArray,
+    val list: suspend (String, String) -> List<AssistantHistoryPhoto>
+)

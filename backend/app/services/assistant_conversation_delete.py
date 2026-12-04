@@ -1,7 +1,7 @@
 """Bounded, idempotent platform conversation deletion; no automatic retries."""
 import json
 import math
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from uuid import UUID
 
@@ -23,7 +23,7 @@ def deletion_retry_after(raw: str | None, now: datetime | None = None) -> str:
         deadline = parsedate_to_datetime(value)
         if deadline.tzinfo is None:
             return "5"
-        seconds = math.ceil((deadline - (now or datetime.now(timezone.utc))).total_seconds())
+        seconds = math.ceil((deadline - (now or datetime.now(UTC))).total_seconds())
         return str(min(86400, max(1, seconds)))
     except (TypeError, ValueError, OverflowError):
         return "5"
