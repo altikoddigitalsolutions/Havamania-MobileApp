@@ -47,6 +47,7 @@ fun AiChatScreen(
     val historyOwner by historyViewModel.detailOwner.collectAsStateWithLifecycle()
     val savingHistory = historySaveState == ProfileSaveState.Saving
     val consentState by viewModel.assistantConsent.state.collectAsStateWithLifecycle()
+    AssistantConsentForegroundCheck(viewModel.assistantConsent)
     AssistantConsentDialog(consentState, viewModel.assistantConsent::save, viewModel::revokeAssistantConsent,
         viewModel::retryAssistantConsent, viewModel::dismissAssistantConsent)
     viewModel.tripQuestionError?.let { error ->
@@ -63,7 +64,7 @@ fun AiChatScreen(
     )
     val assistantOwner by viewModel.activeOwner.collectAsStateWithLifecycle()
     val photoPrivacy = rememberAssistantPhotoPrivacy(assistantOwner)
-    val localPhotosBlocked = photoPrivacy.blocked || viewModel.photoAccessBlocked
+    val localPhotosBlocked = photoPrivacy.blocked || viewModel.photoAccessBlocked || viewModel.remoteConsentBlocked
     val photoToken = viewModel.photoSelectionToken()
     val photoAccess = AssistantPhotoAccess(photoToken,
         read = { id, variant -> viewModel.readHistoryPhoto(id, variant, photoToken) },
@@ -135,7 +136,7 @@ fun AiChatScreen(
     val historyLoadFailed = awaitingHistory && requestState == AssistantRequestState.ERROR
     val historyLoading = awaitingHistory &&
         (requestState == AssistantRequestState.IDLE || requestState == AssistantRequestState.LOADING)
-    HavamaniaScreen(
+    AssistantChatScaffold(
         topBar = {
             HavamaniaTopBar(
                 title = "ASİSTAN",
@@ -179,6 +180,7 @@ fun AiChatScreen(
         Box(
             modifier = Modifier
                 .padding(padding)
+                .consumeWindowInsets(padding)
                 .fillMaxSize()
                 .then(
                     if (windowSize.isTablet || windowSize.isLargeTablet)
@@ -218,12 +220,8 @@ fun AiChatScreen(
                     Spacer(Modifier.height(32.dp))
                 }
             } else {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
+                AssistantConversationPane(listState,
+                    messages.lastIndex + if (isLoading) 1 else 0) {
                     items(items = messages, key = { it.id }) { message ->
                         ChatBubble(message, themeColors,
                             photos = viewModel.messagePhotos[message.id].orEmpty(),
@@ -240,10 +238,7 @@ fun AiChatScreen(
                         item { TypingIndicator(themeColors) }
                     }
                 }
-                JumpToLatestAssistantMessage(
-                    listState, messages.lastIndex + if (isLoading) 1 else 0,
-                    Modifier.align(Alignment.BottomEnd).padding(16.dp)
-                )
+
             }
 
         }

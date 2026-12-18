@@ -51,10 +51,11 @@ class HavamaniaMessagingService : FirebaseMessagingService() {
                             val channel = "critical_weather"
                             if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(
                                 NotificationChannel(channel, "Kritik Hava Uyarıları", NotificationManager.IMPORTANCE_HIGH))
+                            val displayMessage = displayWindUnits(item.message, ThemeManager.getWindUnit(applicationContext, uid).first())
                             val pending = notificationTapPendingIntent(applicationContext, item)
                             val notification = NotificationCompat.Builder(applicationContext, channel)
-                                .setSmallIcon(R.mipmap.ic_launcher).setContentTitle(item.title).setContentText(item.message)
-                                .setStyle(NotificationCompat.BigTextStyle().bigText(item.message))
+                                .setSmallIcon(R.mipmap.ic_launcher).setContentTitle(item.title).setContentText(displayMessage)
+                                .setStyle(NotificationCompat.BigTextStyle().bigText(displayMessage))
                                 .setContentIntent(pending).setOnlyAlertOnce(true).setAutoCancel(true).build()
                             currentCoroutineContext().ensureActive()
                             postNotificationIfCurrent(uid, epoch, { auth.currentUser?.uid },

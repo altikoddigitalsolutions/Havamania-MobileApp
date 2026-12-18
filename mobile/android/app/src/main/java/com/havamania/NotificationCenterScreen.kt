@@ -487,7 +487,7 @@ fun NotificationCard(
                     Spacer(modifier = Modifier.height(4.dp))
 
                     Text(
-                        text = notification.getSafeMessage(),
+                        text = displayWindUnits(notification.getSafeMessage(), LocalWindUnit.current),
                         style = HavamaniaTheme.typography.bodyMedium.copy(lineHeight = 18.sp, fontSize = 13.sp),
                         color = if (notification.isRead) themeColors.textSecondary.copy(alpha = 0.7f) else themeColors.textSecondary,
                         maxLines = 2,

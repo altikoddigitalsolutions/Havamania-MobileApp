@@ -97,7 +97,7 @@ class AssistantWeatherSummaryDeviceTest {
             CompositionLocalProvider(LocalHavamaniaColors provides colors,
                 LocalHavamaniaTypography provides ThemeFactory.createTypography(colors)) {
                 androidx.compose.material3.MaterialTheme {
-                    Scaffold(bottomBar = {
+                    AssistantChatScaffold(bottomBar = {
                         ChatInput(draft.value, { draft.value = it }, { sent.add(it) }, false, colors, HavamaniaStyles(),
                             photoControlsEnabled = !visible.value)
                     }) { padding ->
@@ -155,7 +155,7 @@ class AssistantWeatherSummaryDeviceTest {
                 LocalHavamaniaColors provides colors,
                 LocalHavamaniaTypography provides ThemeFactory.createTypography(colors)
             ) {
-                Scaffold(bottomBar = {
+                AssistantChatScaffold(bottomBar = {
                     ChatInput(draft.value, { draft.value = it }, { sent.add(it); draft.value = "" },
                         isSending = false, c = colors, s = HavamaniaStyles())
                 }) { padding -> Box(Modifier.padding(padding)) }

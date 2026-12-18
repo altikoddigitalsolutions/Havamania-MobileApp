@@ -59,7 +59,7 @@ class WeatherOfflineHomeDeviceTest {
             arrayOf(WeatherApiService::class.java)) { _, _, _ -> throw AssertionError("Unexpected API operation") } as WeatherApiService
         val api = object : WeatherApiService by unused {
             override suspend fun getFullWeather(lat: Double, lon: Double, current: String, hourly: String, daily: String,
-                timezone: String, days: Int): OpenMeteoResponse {
+                timezone: String, days: Int, speedUnit: String): OpenMeteoResponse {
                 assertEquals(city.latitude, lat, 0.00001); assertEquals(city.longitude, lon, 0.00001)
                 calls.incrementAndGet(); throw IOException("Offline fixture")
             }

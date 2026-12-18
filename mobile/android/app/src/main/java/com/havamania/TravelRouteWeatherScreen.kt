@@ -57,7 +57,8 @@ import org.maplibre.android.style.expressions.Expression
 fun TravelRouteWeatherScreen(
     tripId: String?,
     onBack: () -> Unit,
-    viewModel: TravelRouteViewModel = viewModel()
+    viewModel: TravelRouteViewModel = viewModel(),
+    onOpenTrips: () -> Unit = onBack
 ) {
     val colors = HavamaniaTheme.colors
     val styles = HavamaniaTheme.styles
@@ -80,19 +81,16 @@ fun TravelRouteWeatherScreen(
     val departureMillis by viewModel.departureMillis.collectAsStateWithLifecycle()
     val departureState by viewModel.departureState.collectAsStateWithLifecycle()
     val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
+    val tripMissing by viewModel.tripMissing.collectAsStateWithLifecycle()
+    val inputIssue by viewModel.inputIssue.collectAsStateWithLifecycle()
 
     val mapView = rememberMapViewWithLifecycle()
     var mapRef by remember { mutableStateOf<MapLibreMap?>(null) }
     var styleRef by remember { mutableStateOf<Style?>(null) }
     val waypointsByMarkerId = remember(mapRef) { mutableMapOf<Long, RouteWaypoint>() }
-    var overlappingWaypoints by remember(tripId, routeState, waypoints) { mutableStateOf(emptyList<RouteWaypoint>()) }
-    var selected by remember(tripId, routeState, waypoints) { mutableStateOf<RouteWaypoint?>(null) }
+    val selection = rememberRouteWaypointSelection(trip?.userId, tripId, routeState, waypoints)
 
-    LaunchedEffect(tripId) {
-        if (tripId != null) {
-            viewModel.loadTrip(tripId)
-        }
-    }
+    LaunchedEffect(tripId) { viewModel.loadTrip(tripId) }
 
     LaunchedEffect(mapRef, styleRef, routeState, waypoints) {
         val map = mapRef ?: return@LaunchedEffect
@@ -189,7 +187,7 @@ if (BuildConfig.DEBUG) {
         }
     }
 
-    val latestSelection by rememberUpdatedState(selected)
+    val latestSelection by rememberUpdatedState(selection.selected)
     LaunchedEffect(mapRef, styleRef, routeState) {
         val map = mapRef ?: return@LaunchedEffect
         if (styleRef == null) return@LaunchedEffect
@@ -210,21 +208,21 @@ if (BuildConfig.DEBUG) {
 
     RouteMarkerSelection(mapRef, waypointsByMarkerId) { matches ->
         if (matches.size == 1) {
-            selected = matches.single()
+            selection.selected = matches.single()
         } else {
-            overlappingWaypoints = matches
+            selection.overlapping = matches
         }
     }
     CompositionLocalProvider(LocalRouteDepartureState provides departureState) {
-    if (overlappingWaypoints.isNotEmpty()) {
-        RoutePassageDialog(overlappingWaypoints, onDismiss = { overlappingWaypoints = emptyList() }) {
-            overlappingWaypoints = emptyList()
-            selected = it
+    if (selection.overlapping.isNotEmpty()) {
+        RoutePassageDialog(selection.currentOverlapping(waypoints), onDismiss = { selection.overlapping = emptyList() }) {
+            selection.overlapping = emptyList()
+            selection.selected = it
         }
     }
 
-    LaunchedEffect(selected) {
-        selected?.let { wp ->
+    LaunchedEffect(selection.selected) {
+        selection.selected?.let { wp ->
             mapRef?.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(wp.location.latitude, wp.location.longitude), 13.0), 1000)
         }
     }
@@ -281,6 +279,8 @@ if (BuildConfig.DEBUG) {
                     errorMessage?.let { msg ->
                         RouteErrorState(
                             message = msg,
+                            missingTrip = tripMissing,
+                            onEditTrip = onOpenTrips.takeIf { inputIssue },
                             onRetry = { viewModel.loadTrip(tripId ?: "") },
                             onOpenSettings = {
                                 try {
@@ -292,7 +292,7 @@ if (BuildConfig.DEBUG) {
 }
                                 }
                             },
-                            onPickOrigin = onBack // Return to planner to pick origin
+                            onPickOrigin = if (tripMissing) onOpenTrips else onBack // Return to planner to pick origin
                         )
                         Spacer(Modifier.height(16.dp))
                     }
@@ -311,7 +311,7 @@ if (BuildConfig.DEBUG) {
                             analysisError = analysisError,
                             onRetryRoute = { viewModel.loadTrip(tripId ?: "") },
                             onAnalyze = { viewModel.analyzeWeather() },
-                            onSelect = { selected = it }
+                            onSelect = { selection.selected = it }
                         )
                     }
                 }
@@ -321,6 +321,8 @@ if (BuildConfig.DEBUG) {
                 errorMessage?.let { msg ->
                     RouteErrorState(
                         message = msg,
+                            missingTrip = tripMissing,
+                            onEditTrip = onOpenTrips.takeIf { inputIssue },
                         modifier = Modifier.padding(horizontal = responsive.pagePadding),
                         onRetry = { viewModel.loadTrip(tripId ?: "") },
                         onOpenSettings = {
@@ -333,7 +335,7 @@ if (BuildConfig.DEBUG) {
 }
                             }
                         },
-                        onPickOrigin = onBack
+                        onPickOrigin = if (tripMissing) onOpenTrips else onBack
                     )
                     Spacer(Modifier.height(16.dp))
                 }
@@ -352,7 +354,7 @@ if (BuildConfig.DEBUG) {
                         analysisError = analysisError,
                         onRetryRoute = { viewModel.loadTrip(tripId ?: "") },
                         onAnalyze = { viewModel.analyzeWeather() },
-                        onSelect = { selected = it },
+                        onSelect = { selection.selected = it },
                         showTimeline = false
                     )
                 }
@@ -378,7 +380,10 @@ if (BuildConfig.DEBUG) {
                     } else if (errorMessage != null) {
                         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.03f)), contentAlignment = Alignment.Center) {
                             Text(
-                                text = "Başlangıç noktası seçildiğinde rota burada gösterilecek.",
+                                text = if (tripMissing) "Bu seyahat artık kullanılamıyor. Seyahat listenden başka bir kayıt seçebilirsin."
+                                    else if (inputIssue) "Seyahat konumlarını düzelttikten sonra rotayı yeniden açabilirsin."
+                                    else if (trip == null) "Seyahat bilgileri yeniden yüklendiğinde rota burada gösterilecek."
+                                    else "Başlangıç noktası seçildiğinde rota burada gösterilecek.",
                                 style = HavamaniaTheme.typography.bodySmall,
                                 color = colors.textPrimary,
                                 textAlign = TextAlign.Center,
@@ -419,7 +424,7 @@ if (BuildConfig.DEBUG) {
                             endWeather = endWeather,
                             departureMillis = departureMillis,
                             analyzed = analyzed,
-                            onSelect = { selected = it }
+                            onSelect = { selection.selected = it }
                         )
                     }
                 }
@@ -429,14 +434,14 @@ if (BuildConfig.DEBUG) {
         }
 
         // Waypoint Detail Popup Overlay
-        selected?.let { wp ->
+        selection.selected?.let { wp ->
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(16.dp),
                 contentAlignment = Alignment.BottomCenter
             ) {
-                RouteWaypointDetailCard(wp, analyzed, onClose = { selected = null })
+                RouteWaypointDetailCard(selection.currentSelected(waypoints) ?: wp, analyzed, onClose = { selection.selected = null })
             }
         }
     }
@@ -519,7 +524,7 @@ internal fun RouteWaypointDetailCard(wp: RouteWaypoint, analyzed: Boolean, onClo
                         border = BorderStroke(1.dp, riskColor.copy(alpha = 0.3f))
                     ) {
                         Text(
-                            text = "⚠️ ${weather.riskReason}",
+                            text = "⚠️ ${displayWindUnits(weather.riskReason.orEmpty(), LocalWindUnit.current)}",
                             style = HavamaniaTheme.typography.caption.copy(fontWeight = FontWeight.Bold),
                             color = riskColor,
                             modifier = Modifier.padding(8.dp)
@@ -759,12 +764,14 @@ private fun RouteWeatherNotReadyCard(departure: LocalDateTime, c: HavamaniaColor
 }
 
 @Composable
-private fun RouteErrorState(
+internal fun RouteErrorState(
     message: String,
     modifier: Modifier = Modifier,
     onRetry: () -> Unit,
     onOpenSettings: (() -> Unit)? = null,
-    onPickOrigin: (() -> Unit)? = null
+    onPickOrigin: (() -> Unit)? = null,
+    missingTrip: Boolean = false,
+    onEditTrip: (() -> Unit)? = null
 ) {
     Surface(
         color = HavamaniaTheme.colors.error.copy(alpha = 0.1f),
@@ -788,7 +795,10 @@ private fun RouteErrorState(
             )
             Spacer(Modifier.height(24.dp))
 
-            if (message.contains("Kalkış", true) || message.contains("konum", true)) {
+            val returnToTrips = onEditTrip ?: onPickOrigin.takeIf { missingTrip }
+            if (returnToTrips != null) {
+                HavamaniaPrimaryButton(text = "Seyahatlere dön", onClick = returnToTrips, height = 48.dp)
+            } else if (message.contains("Kalkış", true) || message.contains("konum", true)) {
                 HavamaniaPrimaryButton(
                     text = "KONUMU AÇ",
                     onClick = { onOpenSettings?.invoke() },

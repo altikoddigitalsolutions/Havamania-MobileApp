@@ -32,6 +32,10 @@ class OsrmRouteProvider(
 
     override suspend fun getRoute(origin: GeoPoint, destination: GeoPoint): RouteResult =
         withContext(Dispatchers.IO) {
+            if (!hasResolvedTripCoordinates(origin.latitude, origin.longitude) ||
+                !hasResolvedTripCoordinates(destination.latitude, destination.longitude)) {
+                return@withContext RouteResult.Error("Rota başlangıç veya varış koordinatları geçersiz")
+            }
             // OSRM koordinat sırası: lon,lat  (path: lon,lat;lon,lat)
             val coords = "${origin.longitude},${origin.latitude};" +
                 "${destination.longitude},${destination.latitude}"

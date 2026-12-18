@@ -28,6 +28,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -254,10 +255,10 @@ fun ChatInput(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .testTag("assistant-input")
             .background(c.surface)
             .padding(16.dp)
             .navigationBarsPadding()
-            .imePadding()
     ) {
         if (photos.isNotEmpty()) {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

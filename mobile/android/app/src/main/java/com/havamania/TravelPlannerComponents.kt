@@ -171,7 +171,8 @@ fun TravelPlanCard(
     isOnline: Boolean = true,
     isAnalyzing: Boolean = false,
     onToggleGuide: ((TravelPlan) -> Unit)? = null,
-    guideExpanded: Boolean = false
+    guideExpanded: Boolean = false,
+    onEditDepartureTime: (() -> Unit)? = null
 ) {
     val themeColors = HavamaniaTheme.colors
     val planToday = tripAnalysisToday(plan, today)
@@ -286,17 +287,17 @@ fun TravelPlanCard(
                     style = HavamaniaTheme.typography.bodySmall,
                     color = themeColors.textSecondary
                 )
-                plan.departureTime?.let { depTime ->
-                    Spacer(Modifier.width(12.dp))
-                    Icon(Icons.Rounded.Schedule, null, tint = themeColors.textMuted, modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = depTime,
-                        style = HavamaniaTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
-                        color = themeColors.textPrimary
-                    )
-                }
+
             }
+
+            if (!isArchived && !isPast && !plan.startDate.isBefore(planToday)) {
+                TextButton(onClick = onEditDepartureTime ?: onEdit,
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("trip-time-${plan.id}")) {
+                    Icon(Icons.Rounded.Schedule, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(plan.departureTime?.let { "Çıkış: $it · Düzenle" } ?: "Saat ekle")
+                }
+            } else plan.departureTime?.let { Text("Çıkış: $it", style = HavamaniaTheme.typography.bodySmall, color = themeColors.textSecondary) }
 
             if (!isArchived && !isPast) {
                 Spacer(Modifier.height(16.dp))
@@ -655,7 +656,8 @@ fun TripListSection(
     today: LocalDate,
     modifier: Modifier = Modifier,
     onToggleGuide: ((TravelPlan) -> Unit)? = null,
-    expandedGuideId: String? = null
+    expandedGuideId: String? = null,
+    onEditDepartureTime: ((TravelPlan) -> Unit)? = null
 ) {
     val responsive = LocalResponsiveValues.current
 
@@ -708,6 +710,7 @@ fun TripListSection(
                         isOnline = isOnline,
                         isAnalyzing = plan.isAnalyzing,
                         onToggleGuide = onToggleGuide,
+                        onEditDepartureTime = onEditDepartureTime?.let { callback -> { callback(plan) } },
                         guideExpanded = plan.id == expandedGuideId
                     )
                 }

@@ -57,4 +57,4 @@ private fun legacyTripNotificationDestination(target: String?): String? {
     return if (route) Routes.routeWeather(id) else Routes.calendarTrip(id)
 }
 
-private fun validTripId(id: String) = id.isNotBlank() && id.length <= 200 && id.none(Char::isISOControl)
+internal fun validTripId(id: String) = id.isNotBlank() && id.length <= 200 && id.none(Char::isISOControl)

@@ -6,6 +6,7 @@ from threading import BoundedSemaphore, Lock
 from time import monotonic
 
 from python_multipart.multipart import MultipartParseError, MultipartParser, parse_options_header
+from starlette.requests import ClientDisconnect
 
 from app.services.chatbot_bridge import BridgeError
 
@@ -161,8 +162,14 @@ async def read_photo_body(request) -> bytes:
                 if len(body) + len(chunk) > MAX_BODY_BYTES:
                     raise BridgeError(413, "too_large", "Fotoğraf en fazla 8 MB olabilir.")
                 body.extend(chunk)
+    except ClientDisconnect:
+        raise BridgeError(499, "client_disconnected", "Fotoğraf yüklemesi iptal edildi.") from None
     except TimeoutError:
         raise BridgeError(
             408, "upload_timeout", "Fotoğraf alınamadı. Bağlantınızı kontrol edip tekrar deneyin."
         ) from None
     return bytes(body)
+
+async def ensure_photo_client_connected(request) -> None:
+    if await request.is_disconnected():
+        raise BridgeError(499, "client_disconnected", "Fotoğraf yüklemesi iptal edildi.")

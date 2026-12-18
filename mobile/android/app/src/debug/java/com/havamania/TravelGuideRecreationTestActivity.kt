@@ -19,7 +19,7 @@ internal object TravelGuideRecreationFixture {
 class TravelGuideRecreationTestActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        check(packageName == "com.havamania")
+        check(packageName in setOf("com.havamania", "com.havamania.qa.lifecycle"))
         check(com.google.firebase.auth.FirebaseAuth.getInstance().currentUser == null)
         val inputs = checkNotNull(TravelGuideRecreationFixture.inputs)
         setContent {

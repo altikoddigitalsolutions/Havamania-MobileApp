@@ -62,6 +62,8 @@ fun SettingsScreen(
     val cacheState by cacheViewModel.clearer.state.collectAsStateWithLifecycle()
     val settingsIssue by themeViewModel.settingsIssue.collectAsStateWithLifecycle()
     SettingsIssueDialog(settingsIssue, themeViewModel::dismissSettingsIssue, themeViewModel::loadSettings)
+    if (consentState.document != null || consentState.busy || consentState.retry != null)
+        AssistantConsentForegroundCheck(consentViewModel.consent)
     AssistantConsentDialog(consentState, consentViewModel.consent::save, consentViewModel.consent::revoke,
         consentViewModel.consent::retry, consentViewModel.consent::dismiss)
     val scrollState = rememberScrollState()
@@ -79,6 +81,7 @@ fun SettingsScreen(
 
     val currentTheme by themeViewModel.currentTheme.collectAsState()
     val tempUnit by themeViewModel.tempUnit.collectAsState()
+    val windUnit by themeViewModel.windUnit.collectAsState()
     val language by themeViewModel.language.collectAsState()
     val assistantTone by themeViewModel.assistantTone.collectAsState()
 
@@ -94,6 +97,8 @@ fun SettingsScreen(
 
     val owner by themeViewModel.activeUid.collectAsStateWithLifecycle()
     val dialogs = rememberSettingsDialogs(owner)
+    var showWindDialog by dialogs.wind
+    if (showWindDialog) WindUnitSelectionDialog(windUnit, themeViewModel::setWindUnit) { showWindDialog = false }
     var showThemeSheet by dialogs.theme
     var showLanguageDialog by dialogs.language
     var showToneDialog by dialogs.tone
@@ -163,9 +168,11 @@ fun SettingsScreen(
                     showLanguageDialog = true
                 }
                 SettingsDivider()
-                SettingsClickRow("Birimler", if (tempUnit == TemperatureUnit.CELSIUS) "°C" else "°F", Icons.Rounded.Thermostat) {
+                SettingsClickRow("Sıcaklık birimi", if (tempUnit == TemperatureUnit.CELSIUS) "°C" else "°F", Icons.Rounded.Thermostat) {
                     themeViewModel.setTempUnit(if (tempUnit == TemperatureUnit.CELSIUS) TemperatureUnit.FAHRENHEIT else TemperatureUnit.CELSIUS)
                 }
+                SettingsDivider()
+                SettingsClickRow("Rüzgâr birimi", "${windUnit.title} (${windUnit.symbol})", Icons.Rounded.Air) { showWindDialog = true }
                 SettingsDivider()
                 NotificationSettingsSection(notificationsEnabled, systemNotificationsAllowed,
                     themeViewModel::setNotificationsEnabled) {
@@ -735,4 +742,24 @@ fun AccountDeleteDialog(onDismiss: () -> Unit, onConfirm: (String) -> Unit, busy
             }
         }
     )
+}
+
+
+@Composable
+internal fun WindUnitSelectionDialog(current: WindSpeedUnit, onSelect: (WindSpeedUnit) -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("Rüzgâr birimi") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                WindSpeedUnit.entries.forEach { unit ->
+                    Row(Modifier.fillMaxWidth().selectable(selected = unit == current,
+                        role = androidx.compose.ui.semantics.Role.RadioButton,
+                        onClick = { onSelect(unit); onDismiss() }).padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = unit == current, onClick = null)
+                        Spacer(Modifier.width(12.dp))
+                        Text("${unit.title} (${unit.symbol})")
+                    }
+                }
+            }
+        }, confirmButton = { TextButton(onClick = onDismiss) { Text("Kapat") } })
 }

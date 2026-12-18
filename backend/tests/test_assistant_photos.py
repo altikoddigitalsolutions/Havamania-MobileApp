@@ -399,3 +399,91 @@ def test_revocation_during_body_read_stops_upload_and_releases_capacity(
         for acquired in held:
             if acquired:
                 assistant_upload._upload_slots.release()
+
+
+def test_real_asgi_disconnect_during_upload_body_has_safe_client_status():
+    import anyio
+    from app.services.assistant_upload import read_photo_body
+    from starlette.requests import Request
+
+    messages = iter([
+        {"type": "http.request", "body": b"PRIVATE_PARTIAL_PHOTO", "more_body": True},
+        {"type": "http.disconnect"},
+    ])
+
+    async def receive():
+        return next(messages)
+
+    async def run():
+        request = Request({"type": "http", "method": "POST", "path": "/", "headers": []}, receive)
+        with pytest.raises(BridgeError) as error:
+            await read_photo_body(request)
+        assert error.value.status == 499
+        assert error.value.code == "client_disconnected"
+        assert "PRIVATE_PARTIAL_PHOTO" not in str(error.value)
+
+    anyio.run(run)
+
+
+def test_mid_body_disconnect_never_reaches_platform_and_releases_slot(client, assistant_texts, monkeypatch):
+    from threading import BoundedSemaphore
+
+    from app.api.v1.routes import chatbot as route
+    from app.services import assistant_upload
+    from starlette.requests import ClientDisconnect, Request
+
+    headers = signup(client, "disconnect-body-photo@example.com")
+    assert accept(client, headers).status_code == 200
+    slots = BoundedSemaphore(1)
+    monkeypatch.setattr(assistant_upload, "_upload_slots", slots)
+    original = Request.stream
+
+    async def interrupted(request):
+        if request.url.path == "/v1/chatbot/attachments":
+            yield b"PRIVATE_PARTIAL_PHOTO"
+            raise ClientDisconnect()
+        async for chunk in original(request):
+            yield chunk
+
+    monkeypatch.setattr(Request, "stream", interrupted)
+    monkeypatch.setattr(route.chatbot_bridge_client, "upload", lambda *args, **kwargs: pytest.fail("Disconnected photo forwarded"))
+    response = client.post("/v1/chatbot/attachments", headers=headers,
+                           files={"file": ("x.jpg", b"\xff\xd8\xffphoto", "image/jpeg")})
+    assert response.status_code == 499
+    assert response.json()["error"] == "client_disconnected"
+    assert response.headers["cache-control"] == "no-store"
+    assert "PRIVATE_PARTIAL_PHOTO" not in response.text
+    assert slots.acquire(blocking=False)
+    slots.release()
+
+
+@pytest.mark.parametrize("disconnect_check", [1, 2])
+def test_complete_body_disconnected_before_forwarding_does_not_create_orphan(
+    client, assistant_texts, monkeypatch, disconnect_check
+):
+    from threading import BoundedSemaphore
+
+    from app.api.v1.routes import chatbot as route
+    from app.services import assistant_upload
+    from starlette.requests import Request
+
+    headers = signup(client, f"disconnect-before-forward-{disconnect_check}@example.com")
+    assert accept(client, headers).status_code == 200
+    slots = BoundedSemaphore(1)
+    monkeypatch.setattr(assistant_upload, "_upload_slots", slots)
+    checks = []
+
+    async def disconnected(request):
+        checks.append(request.url.path)
+        return len(checks) >= disconnect_check
+
+    monkeypatch.setattr(Request, "is_disconnected", disconnected)
+    monkeypatch.setattr(route.chatbot_bridge_client, "upload", lambda *args, **kwargs: pytest.fail("Disconnected photo forwarded"))
+    response = client.post("/v1/chatbot/attachments", headers=headers,
+                           files={"file": ("x.jpg", b"\xff\xd8\xffphoto", "image/jpeg")})
+    assert response.status_code == 499
+    assert response.json()["error"] == "client_disconnected"
+    assert response.headers["cache-control"] == "no-store"
+    assert len(checks) == disconnect_check
+    assert slots.acquire(blocking=False)
+    slots.release()

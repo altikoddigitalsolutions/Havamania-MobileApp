@@ -121,6 +121,7 @@ internal fun AiHistoryDetailPhotoContent(item: AiHistoryEntity, owner: String, m
         LaunchedEffect(consent, owner) {
             assistantPhotoPrivacyChanges(context, owner).collect { consent.onPhotoPrivacy(owner, it) }
         }
+        AssistantConsentForegroundCheck(consent)
         val consentState by consent.state.collectAsStateWithLifecycle()
         var generation by remember { mutableIntStateOf(0) }
         var blocked by remember { mutableStateOf(false) }
@@ -133,8 +134,10 @@ internal fun AiHistoryDetailPhotoContent(item: AiHistoryEntity, owner: String, m
         AssistantConsentDialog(consentState, consent::save, ::revoke,
             { if (consentState.retry == ConsentRetry.REVOKE || consentState.withdrawalPending) revoke() else consent.retry() },
             consent::dismiss)
-        LaunchedEffect(consentState.allowed, consentState.visible) {
-            if (blocked && consentState.allowed && !consentState.visible) {
+        LaunchedEffect(consentState.allowed, consentState.visible, consentState.document?.accepted) {
+            if (!blocked && consentState.document?.accepted == false) {
+                blocked = true; generation++
+            } else if (blocked && consentState.allowed && !consentState.visible) {
                 blocked = false; retry++
             }
         }

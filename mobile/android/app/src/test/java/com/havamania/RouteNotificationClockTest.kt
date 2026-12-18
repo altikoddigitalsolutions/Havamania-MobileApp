@@ -44,4 +44,25 @@ class RouteNotificationClockTest {
         assertTrue(TravelStatusResolver.isWithinRouteWeatherWindow(departure, expected.minusSeconds(48 * 3600)))
         assertFalse(TravelStatusResolver.isWithinRouteWeatherWindow(departure, expected.minusSeconds(48 * 3600 + 1)))
     }
+    @Test fun `editing departure on the same day permits a new forecast notification`() {
+        val first = routeNotificationClock(plan(), "America/New_York", now)!!
+        val changed = routeNotificationClock(plan(time = "18:30"), "America/New_York", now)!!
+        assertNotEquals(first.dailyKey, changed.dailyKey)
+        assertNotEquals(first.notificationId, changed.notificationId)
+    }
+    @Test fun `changing route endpoints permits a new forecast at the same departure`() {
+        val original = plan()
+        val first = routeNotificationClock(original, "America/New_York", now)!!
+        listOf(original.copy(originLatitude = 41.0), original.copy(originLongitude = -73.0),
+            original.copy(latitude = 35.0), original.copy(longitude = 139.0)).forEach {
+            assertNotEquals(first.notificationId, routeNotificationClock(it, "America/New_York", now)!!.notificationId)
+        }
+    }
+    @Test fun `analysis and note updates do not trigger duplicate route notifications`() {
+        val original = plan()
+        val first = routeNotificationClock(original, "America/New_York", now)!!
+        val analyzed = original.copy(updatedAt = original.updatedAt + 100, routeWeatherSummary = "Yeni tahmin",
+            lastRouteAnalysisAt = 999, userNote = "Yeni not")
+        assertEquals(first, routeNotificationClock(analyzed, "America/New_York", now.plusSeconds(60)))
+    }
 }

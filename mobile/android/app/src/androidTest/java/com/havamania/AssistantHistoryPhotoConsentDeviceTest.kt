@@ -89,8 +89,18 @@ class AssistantHistoryPhotoConsentDeviceTest {
                     compose.onNodeWithText("İzinleri yeniden yönet").performScrollTo().performClick()
                     restored.set(true)
                     compose.onNodeWithText("Onayla ve devam et").performScrollTo().performClick()
-                    compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Fotoğraf 1, büyüt").fetchSemanticsNodes().isNotEmpty()
-                        && compose.onAllNodesWithContentDescription("Fotoğraf 2, büyüt").fetchSemanticsNodes().isNotEmpty() }
+                    try {
+                        compose.waitUntil(10_000) {
+                            compose.onAllNodesWithContentDescription("Fotoğraf 1, büyüt").fetchSemanticsNodes().isNotEmpty()
+                                && compose.onAllNodesWithContentDescription("Fotoğraf 2, büyüt").fetchSemanticsNodes().isNotEmpty()
+                        }
+                    } catch (timeout: ComposeTimeoutException) {
+                        val privacy = runBlocking { "pending=${store.pending(owner)}, blocked=${store.photoBlocked(owner)}" }
+                        throw AssertionError("Reapproval preview timeout: reads=${calls.get()}, loads=${gateway.loads.get()}, " +
+                            "saves=${gateway.saves.get()}, accepted=${gateway.doc.accepted}, restored=${restored.get()}, " +
+                            "$privacy, downloadFinished=${download.finished.get()}, canceled=${download.call.isCanceled}\n" +
+                            compose.onRoot(useUnmergedTree = true).printToString(), timeout)
+                    }
                     assertEquals(1, gateway.saves.get()); assertEquals(4, calls.get()); assertEquals(2, gateway.loads.get())
                     compose.onNodeWithTag("assistant_consent_dialog").assertDoesNotExist()
                 }
@@ -151,4 +161,66 @@ class AssistantHistoryPhotoConsentDeviceTest {
     }
     @Test fun externalReapprovalRefreshesVisiblePendingDialog() = externalReapproval(false)
     @Test fun externalReapprovalDoesNotReopenDismissedDialog() = externalReapproval(true)
+
+    private fun foregroundRefresh(remoteWithdrawal: Boolean) {
+        val owner = "photo-foreground-qa-${UUID.randomUUID()}"
+        val gateway = Gateway()
+        val calls = AtomicInteger()
+        val bytes = image()
+        val store = AndroidAssistantWithdrawalStore()
+        val item = AiHistoryEntity(id = UUID.randomUUID().toString(), userId = owner, title = "Öne dönüş fotoğraf testi",
+            messages = listOf(AltikodChatMessage(isUser = true, text = "Görsel", photoCount = 1,
+                attachmentIds = listOf(UUID.randomUUID().toString()))))
+        val services = AssistantHistoryPhotoServices({ owner }, WithdrawalTrackingConsentGateway(gateway, store),
+            read = { _, _, _ ->
+                calls.incrementAndGet()
+                if (!gateway.doc.accepted) throw AssistantPhotoReadFailure(PhotoReadProblem.BLOCKED, "İzin gerekli")
+                bytes
+            }, list = { _, _ -> error("Known attachment must not trigger list recovery") })
+        try {
+            compose.setContent {
+                val colors = ThemeFactory.createColors(AppTheme.DARK)
+                CompositionLocalProvider(LocalHavamaniaColors provides colors,
+                    LocalHavamaniaTypography provides ThemeFactory.createTypography(colors)) {
+                    ProvideResponsiveLayout { AiHistoryDetailPhotoContent(item, owner, Modifier, services) {} }
+                }
+            }
+            compose.waitUntil(10000) { compose.onAllNodesWithContentDescription("Fotoğraf 1, büyüt").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithContentDescription("Fotoğraf 1, büyüt").performScrollTo().performClick()
+            compose.waitUntil(10000) { compose.onAllNodesWithContentDescription("Büyütülmüş fotoğraf").fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(10000) { calls.get() == 2 }
+            assertEquals(0, gateway.loads.get())
+            if (remoteWithdrawal) gateway.doc = gateway.doc.copy(accepted = false)
+            compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+            compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+            compose.waitUntil(10000) { gateway.loads.get() == 1 }
+            if (remoteWithdrawal) {
+                compose.waitUntil(10000) { compose.onAllNodesWithText("İzinleri aç").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithContentDescription("Büyütülmüş fotoğraf").assertDoesNotExist()
+                compose.onNodeWithContentDescription("Fotoğraf 1, büyüt").assertDoesNotExist()
+                assertFalse(runBlocking { store.pending(owner) })
+                assertFalse(runBlocking { store.photoBlocked(owner) })
+                gateway.doc = gateway.doc.copy(accepted = true)
+                compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+                compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+                compose.waitUntil(10000) { compose.onAllNodesWithContentDescription("Fotoğraf 1, büyüt").fetchSemanticsNodes().isNotEmpty() }
+                compose.waitUntil(10000) { calls.get() >= 3 }
+                assertEquals(3, calls.get())
+                assertEquals(2, gateway.loads.get())
+                compose.onNodeWithContentDescription("Büyütülmüş fotoğraf").assertDoesNotExist()
+            } else {
+                compose.onNodeWithContentDescription("Büyütülmüş fotoğraf").assertIsDisplayed()
+                assertEquals(2, calls.get())
+            }
+            compose.onNodeWithTag("assistant_consent_dialog").assertDoesNotExist()
+            assertEquals(0, gateway.saves.get()); assertEquals(0, gateway.revokes.get())
+        } finally {
+            compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+            InstrumentationRegistry.getInstrumentation().targetContext.getSharedPreferences("assistant_local_privacy", Context.MODE_PRIVATE)
+                .edit().remove("withdraw_pending_$owner").remove("photo_blocked_$owner").remove("photo_revision_$owner")
+                .remove("health_blocked_$owner").remove("health_revision_$owner").commit()
+        }
+    }
+    @Test fun foregroundRemoteWithdrawalClosesFullPhotoAndLaterRegrantRestoresPreviewOnly() = foregroundRefresh(true)
+    @Test fun foregroundUnchangedConsentDoesNotReopenDialogOrRedownloadPhoto() = foregroundRefresh(false)
 }

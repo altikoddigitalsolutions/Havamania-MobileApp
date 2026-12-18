@@ -38,4 +38,22 @@ class RouteCalculationGateTest {
         val gate = RouteCalculationGate(); val value = plan().copy(originLatitude = null, originLongitude = null)
         gate.shouldRecalculate(value); assertTrue(gate.shouldRecalculate(plan()))
     }
+    @Test fun `partial and unresolved raw origins invalidate device origin`() {
+        val device = plan().copy(originLatitude = null, originLongitude = null, originCity = null)
+        listOf(device.copy(originLatitude = 41.0), device.copy(originLongitude = 29.0),
+            device.copy(originLatitude = 0.0, originLongitude = 0.0)).forEach { changed ->
+            val gate = RouteCalculationGate()
+            assertTrue(gate.shouldRecalculate(device))
+            assertTrue(gate.shouldRecalculate(changed))
+        }
+    }
+    @Test fun `changing and repairing incomplete origin triggers validation again`() {
+        val incomplete = plan().copy(originLongitude = null, originCity = null)
+        val gate = RouteCalculationGate()
+        assertTrue(gate.shouldRecalculate(incomplete))
+        assertFalse(gate.shouldRecalculate(incomplete.copy(userNote = "Not")))
+        val changed = incomplete.copy(originLatitude = 42.0)
+        assertTrue(gate.shouldRecalculate(changed))
+        assertTrue(gate.shouldRecalculate(changed.copy(originLongitude = 29.0)))
+    }
 }

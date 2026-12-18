@@ -512,6 +512,7 @@ if (BuildConfig.DEBUG) {
     }
 
     fun clearLocalUserData() {
+        _windUnit.value = WindSpeedUnit.KMH
         _cityMutationCanRetry.value = false
         _cityMutationErrorDetails.value = null
         _cityMutationError.value = false

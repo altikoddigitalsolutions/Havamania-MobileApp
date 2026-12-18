@@ -106,3 +106,14 @@ def test_get_and_update_notification_preferences(client):
     data = patch_response.json()
     assert data["daily_summary_enabled"] is False
     assert data["rain_alert_enabled"] is True
+
+
+def test_wind_units_round_trip_and_reject_unknown_unit(client):
+    headers = _auth_header_for_user(client, email="wind-units@example.com")
+    for unit in ("kmh", "mph", "ms", "kn"):
+        response = client.patch("/v1/profile", json={"wind_unit": unit}, headers=headers)
+        assert response.status_code == 200
+        assert response.json()["wind_unit"] == unit
+        assert client.get("/v1/profile", headers=headers).json()["wind_unit"] == unit
+    assert client.patch("/v1/profile", json={"wind_unit": "invalid"}, headers=headers).status_code == 422
+    assert client.get("/v1/profile", headers=headers).json()["wind_unit"] == "kn"

@@ -10,6 +10,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,6 +63,7 @@ fun TravelPlannerScreen(
     val session by viewModel.sessionVersion.collectAsStateWithLifecycle()
     val editorUid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: "legacy"
     var editor by rememberTravelEditor(editorUid)
+    var timeEditId by rememberSaveable(editorUid) { mutableStateOf<String?>(null) }
     var previousSession by remember { mutableStateOf(session) }
     LaunchedEffect(session, editorUid) {
         if (previousSession != 0L && previousSession != session) editor = TravelEditorContext(editorUid)
@@ -352,6 +354,7 @@ fun TravelPlannerScreen(
                                     onAddClick = { editor = editor.create() },
                                     onDelete = { deleteConfirmPlan = it },
                                     onEdit = { editor = editor.edit(it.id) },
+                                    onEditDepartureTime = { timeEditId = it.id },
                                     onArchive = { viewModel.archiveTrip(it) },
                                     onUnarchive = { viewModel.unarchiveTrip(it) },
                                     onShowDetail = { planForSummary = it },
@@ -413,6 +416,7 @@ fun TravelPlannerScreen(
                         onAddClick = { editor = editor.create() },
                         onDelete = { deleteConfirmPlan = it },
                         onEdit = { editor = editor.edit(it.id) },
+                        onEditDepartureTime = { timeEditId = it.id },
                         onArchive = { viewModel.archiveTrip(it) },
                         onUnarchive = { viewModel.unarchiveTrip(it) },
                         onShowDetail = { planForSummary = it },
@@ -433,6 +437,13 @@ fun TravelPlannerScreen(
         }
     }
 
+    }
+
+    plans.firstOrNull { it.id == timeEditId && it.userId == editorUid }?.let { plan ->
+        TravelDepartureTimeEditor(plan, onDismiss = { timeEditId = null },
+            onSave = { time, expected, date, result ->
+                viewModel.updateDepartureTime(plan.id, expected, date, time, result)
+            })
     }
 
     TravelEditorHost(

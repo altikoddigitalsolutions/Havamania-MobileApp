@@ -30,4 +30,29 @@ class OsrmRouteProviderTest {
             .getRoute(start, end)
         assertTrue(result is RouteResult.Error)
     }
+    @Test fun invalidInputsNeverReachRouteService() = runBlocking {
+        val provider = OsrmRouteProvider(object : OsrmApiService {
+            override suspend fun getRoute(coordinatesPath: String, overview: String, geometries: String, steps: Boolean): OsrmRouteResponse {
+                throw AssertionError("Invalid coordinates reached service")
+            }
+        })
+        for (point in listOf(GeoPoint(Double.NaN, 29.0), GeoPoint(40.0, Double.POSITIVE_INFINITY),
+            GeoPoint(91.0, 29.0), GeoPoint(40.0, -181.0), GeoPoint(0.0, 0.0))) {
+            assertTrue(provider.getRoute(point, end) is RouteResult.Error)
+            assertTrue(provider.getRoute(start, point) is RouteResult.Error)
+        }
+    }
+    @Test fun oneZeroAxisDoesNotRejectValidCoordinates() = runBlocking {
+        var calls = 0
+        val provider = OsrmRouteProvider(object : OsrmApiService {
+            override suspend fun getRoute(coordinatesPath: String, overview: String, geometries: String, steps: Boolean): OsrmRouteResponse {
+                calls++; return OsrmRouteResponse("NoRoute", emptyList())
+            }
+        })
+        for (point in listOf(GeoPoint(0.0, 29.0), GeoPoint(40.0, 0.0))) {
+            assertEquals(RouteResult.NoRoute, provider.getRoute(point, end))
+            assertEquals(RouteResult.NoRoute, provider.getRoute(start, point))
+        }
+        assertEquals(4, calls)
+    }
 }

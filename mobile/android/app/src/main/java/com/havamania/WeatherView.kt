@@ -281,7 +281,8 @@ fun BoxScope.WeatherSuccessContent(
     }
 
     val displayIsDay = weatherSelectionDaylight(data, selectedHourlyWeather, selectedDailyForecast)
-    val heroMetrics = remember(data) { weatherHeroMetrics(data) }
+    val windUnit = LocalWindUnit.current
+    val heroMetrics = remember(data, windUnit) { weatherHeroMetrics(data, windUnit) }
 
     Column(
         modifier = Modifier

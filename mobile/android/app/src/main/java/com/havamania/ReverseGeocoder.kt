@@ -8,11 +8,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
-import java.net.HttpURLConnection
-import java.net.URL
+import okhttp3.Request
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 
 /**
@@ -24,65 +22,42 @@ import kotlin.coroutines.resume
  */
 class ReverseGeocoder(private val context: Context) {
 
-    private val json = Json { ignoreUnknownKeys = true }
-
-    @Serializable
-    private data class BdcReverse(
-        val city: String? = null,
-        val locality: String? = null,
-        val principalSubdivision: String? = null
-    )
-
     suspend fun placeName(point: GeoPoint): String? {
-        val local = if (Geocoder.isPresent()) fetchAddresses(point)?.firstOrNull()?.toReadableName() else null
-        if (!local.isNullOrBlank()) return local
-        return networkPlaceName(point)
+        return resolvePlaceNameFallback(
+            local = { fetchAddresses(point)?.firstOrNull()?.toReadableName() },
+            fallback = { networkPlaceName(point) }
+        )
     }
 
     /** Ağ tabanlı yedek reverse-geocode (BigDataCloud, ücretsiz, key gerektirmez). */
-    private suspend fun networkPlaceName(point: GeoPoint): String? = withContext(Dispatchers.IO) {
-        try {
-            val urlStr = "https://api.bigdatacloud.net/data/reverse-geocode-client" +
-                "?latitude=${point.latitude}&longitude=${point.longitude}&localityLanguage=tr"
-            val url = URL(urlStr)
-            val connection = (url.openConnection() as HttpURLConnection).apply {
-                connectTimeout = 10_000
-                readTimeout = 10_000
-                requestMethod = "GET"
-            }
-            try {
-                if (connection.responseCode == HttpURLConnection.HTTP_OK) {
-                    val text = connection.inputStream.bufferedReader().use { it.readText() }
-                    val r = json.decodeFromString(BdcReverse.serializer(), text)
-                    r.city?.takeIf { it.isNotBlank() }
-                        ?: r.locality?.takeIf { it.isNotBlank() }
-                        ?: r.principalSubdivision?.takeIf { it.isNotBlank() }
-                } else {
-                    null
-                }
-            } finally {
-                connection.disconnect()
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            null
-        }
+    private suspend fun networkPlaceName(point: GeoPoint): String? {
+        val url = "https://api.bigdatacloud.net/data/reverse-geocode-client" +
+            "?latitude=${point.latitude}&longitude=${point.longitude}&localityLanguage=tr"
+        return readNetworkPlaceName(PlaceNameNetwork.client.newCall(Request.Builder().url(url).build()))
     }
-
-    private suspend fun fetchAddresses(point: GeoPoint): List<Address>? =
-        withContext(Dispatchers.IO) {
-            val geocoder = Geocoder(context, Locale("tr"))
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    suspendCancellableCoroutine { cont ->
-                        geocoder.getFromLocation(point.latitude, point.longitude, 1) { result ->
-                            if (cont.isActive) cont.resume(result)
-                        }
-                    }
-                } else {
+    private suspend fun fetchAddresses(point: GeoPoint): List<Address>? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            return LegacyGeocoderWork.lookup {
+                if (!Geocoder.isPresent()) null
+                else {
+                    val geocoder = Geocoder(context, Locale("tr"))
                     @Suppress("DEPRECATION")
                     geocoder.getFromLocation(point.latitude, point.longitude, 1)
+                }
+            }
+        }
+        return withContext(Dispatchers.IO) {
+            try {
+                val geocoder = Geocoder(context, Locale("tr"))
+                suspendCancellableCoroutine<List<Address>?> { cont ->
+                    val completed = AtomicBoolean(false)
+                    fun finish(result: List<Address>?) {
+                        if (completed.compareAndSet(false, true) && cont.isActive) cont.resume(result)
+                    }
+                    geocoder.getFromLocation(point.latitude, point.longitude, 1, object : Geocoder.GeocodeListener {
+                        override fun onGeocode(addresses: MutableList<Address>) { finish(addresses) }
+                        override fun onError(errorMessage: String?) { finish(null) }
+                    })
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -90,11 +65,9 @@ class ReverseGeocoder(private val context: Context) {
                 null
             }
         }
+    }
 
     /** Şehir/ilçe önceliğiyle en anlamlı adı seç. */
     private fun Address.toReadableName(): String? =
-        subAdminArea    // ilçe
-            ?: locality      // şehir/yerleşim
-            ?: adminArea     // il
-            ?: featureName
+        firstReadablePlaceName(subAdminArea, locality, adminArea, featureName)
 }

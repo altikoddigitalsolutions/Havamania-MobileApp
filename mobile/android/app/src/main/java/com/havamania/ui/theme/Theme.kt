@@ -81,6 +81,7 @@ fun HavamaniaTheme(
     content: @Composable () -> Unit
 ) {
     val currentThemeSelection by themeViewModel.currentTheme.collectAsState()
+    val windUnit by themeViewModel.windUnit.collectAsState()
 
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     var currentDate by remember { mutableStateOf(java.time.LocalDate.now()) }
@@ -173,6 +174,7 @@ fun HavamaniaTheme(
     }
 
     CompositionLocalProvider(
+        com.havamania.LocalWindUnit provides windUnit,
         LocalHavamaniaColors provides animatedColors,
         LocalHavamaniaTypography provides ThemeFactory.createTypography(animatedColors),
         LocalHavamaniaElevation provides HavamaniaElevation(),

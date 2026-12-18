@@ -9,6 +9,7 @@ internal class SettingsDialogState {
     val theme = mutableStateOf(false)
     val language = mutableStateOf(false)
     val tone = mutableStateOf(false)
+    val wind = mutableStateOf(false)
     val delete = mutableStateOf(false)
     val logout = mutableStateOf(false)
     val comingSoon = mutableStateOf(false)

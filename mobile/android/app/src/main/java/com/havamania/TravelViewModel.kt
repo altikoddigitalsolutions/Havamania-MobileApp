@@ -65,7 +65,8 @@ class TravelViewModel @JvmOverloads constructor(
     application: Application,
     private val database: WeatherDatabase = WeatherDatabase.getDatabase(application),
     private val cityLookup: (suspend (String) -> List<GeocodingResultDto>)? = null,
-    private val networkMonitor: NetworkMonitor = ConnectivityManagerNetworkMonitor(application)
+    private val networkMonitor: NetworkMonitor = ConnectivityManagerNetworkMonitor(application),
+    private val analysisRunner: (suspend (TravelPlan) -> TravelPlan)? = null
 ) : AndroidViewModel(application) {
     private val dao = database.weatherDao()
     private val repository = WeatherRepository.getInstance(application)
@@ -81,8 +82,8 @@ class TravelViewModel @JvmOverloads constructor(
     val isOnline: StateFlow<Boolean> = networkMonitor.isOnline
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = true
+            started = SharingStarted.Eagerly,
+            initialValue = false
         )
 
     private val _confirmedEmptyOwner = MutableStateFlow<String?>(null)
@@ -176,8 +177,9 @@ class TravelViewModel @JvmOverloads constructor(
     init {
         auth.addAuthStateListener(authListener)
         viewModelScope.launch {
-            networkMonitor.isOnline.distinctUntilChanged().collectLatest { online ->
+            isOnline.collectLatest { online ->
                 if (online) {
+                    checkAndTriggerAutoAnalysis(_plans.value)
                     val session = _sessionVersion.value
                     val owner = currentUid
                     val isCurrentSession = { session == _sessionVersion.value && owner == currentUid }
@@ -196,6 +198,8 @@ class TravelViewModel @JvmOverloads constructor(
     override fun onCleared() {
         super.onCleared()
         auth.removeAuthStateListener(authListener)
+        accountTasks.close()
+        plansJob?.cancel()
         firestoreListener?.remove()
         analysisJobs.values.forEach { it.cancel() }
     }
@@ -287,6 +291,7 @@ if (BuildConfig.DEBUG) {
     private val analysisJobs = mutableMapOf<String, kotlinx.coroutines.Job>()
 
     private fun checkAndTriggerAutoAnalysis(plans: List<TravelPlan>) {
+        if (!isOnline.value) return
         val todayVal = _today.value
         plans.forEach { plan ->
             if (plan.isArchived) return@forEach
@@ -311,16 +316,17 @@ if (BuildConfig.DEBUG) {
     }
 
     fun analyzeTravelWeather(plan: TravelPlan) {
-        if (plan.userId != currentUid || analysisJobs.containsKey(plan.id)) return
+        if (!isOnline.value || plan.userId != currentUid || analysisJobs.containsKey(plan.id)) return
 
         val job = accountTasks.launch launch@ { currentUid ->
-            _plans.value = _plans.value.map {
-                if (it.id == plan.id) it.copy(isAnalyzing = true) else it
+            _plans.value = updateTripAnalysisState(_plans.value, plan) {
+                it.copy(isAnalyzing = true)
             }
 
             try {
                 val updatedPlan = performAnalysis(plan)
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (_plans.value.none { it.matchesAnalysisSource(plan) }) return@launch
                 val isNewAnalysis = updatedPlan.analyses.size > plan.analyses.size ||
                                    (plan.analyses.isEmpty() && updatedPlan.analyses.isNotEmpty())
 
@@ -339,23 +345,24 @@ if (BuildConfig.DEBUG) {
                     }
                     emitAccountMessage(currentUid, "Seyahat önerileri güncellendi.")
                 } else if (updatedPlan.weatherAnalysisStatus == TravelWeatherAnalysisStatus.WAITING_FOR_WINDOW) {
-                     _plans.value = _plans.value.map {
-                        if (it.id == plan.id) updatedPlan else it
+                     _plans.value = updateTripAnalysisState(_plans.value, plan) {
+                        updatedPlan
                     }
                 } else {
-                    _plans.value = _plans.value.map {
-                        if (it.id == plan.id) it.copy(isAnalyzing = false) else it
+                    _plans.value = updateTripAnalysisState(_plans.value, plan) {
+                        it.copy(isAnalyzing = false)
                     }
                     emitAccountMessage(currentUid, "Öneriler şu anda hazırlanamadı. Biraz sonra tekrar deneyebilirsiniz.")
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (_plans.value.none { it.matchesAnalysisSource(plan) }) return@launch
 if (BuildConfig.DEBUG) {
                     Log.e(TAG, "Analysis failed", e)
 }
-                _plans.value = _plans.value.map {
-                    if (it.id == plan.id) it.copy(isAnalyzing = false) else it
+                _plans.value = updateTripAnalysisState(_plans.value, plan) {
+                    it.copy(isAnalyzing = false)
                 }
                 emitAccountMessage(currentUid, "Öneriler şu anda hazırlanamadı. Biraz sonra tekrar deneyebilirsiniz.")
             } finally {
@@ -366,6 +373,7 @@ if (BuildConfig.DEBUG) {
     }
 
     suspend fun performAnalysis(plan: TravelPlan): TravelPlan {
+        analysisRunner?.let { return it(plan) }
         return TravelAnalysisEngine.performAnalysis(
             context = getApplication(),
             plan = plan,
@@ -455,6 +463,43 @@ if (BuildConfig.DEBUG) {
 
         }
     }
+
+    fun updateDepartureTime(id: String, expectedTime: String?, expectedDate: LocalDate,
+        time: String?, onResult: (String?) -> Unit): Job =
+        accountTasks.launch(kotlinx.coroutines.Dispatchers.IO) { owner ->
+            suspend fun result(error: String?) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+                if (owner == currentUid) onResult(error)
+            }
+            try {
+                val latest = dao.getTravelPlanByIdRaw(id)
+                if (latest == null || latest.userId != owner || dao.hasTripDeletion(owner, id)) {
+                    result("Seyahat bulunamadı veya bu hesaba ait değil.")
+                    return@launch
+                }
+                val current = latest.toDomain()
+                val changed = changedDepartureTime(current, expectedTime, expectedDate, time)
+                if (current.departureTime == changed.departureTime) { result(null); return@launch }
+                val entity = changed.copy(updatedAt = System.currentTimeMillis()).toEntity()
+                currentCoroutineContext().ensureActive()
+                if (owner != currentUid) return@launch
+                val revision = dao.saveTripAnalysisIfVersion(entity, latest.updatedAt)
+                if (revision == null) {
+                    result("Seyahat bu sırada değişti veya silindi. Pencereyi kapatıp yeniden açın.")
+                    return@launch
+                }
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+                    if (owner == currentUid) analysisJobs.remove(id)?.cancel()
+                }
+                result(null)
+                if (owner != "legacy" && isOnline.value) {
+                    try { uploadTrip(entity.copy(updatedAt = revision), owner) }
+                    catch (error: kotlinx.coroutines.CancellationException) { throw error }
+                    catch (_: Exception) { /* The durable trip upload queue retains this edit. */ }
+                }
+            } catch (error: kotlinx.coroutines.CancellationException) { throw error }
+            catch (error: IllegalArgumentException) { result(error.message ?: "Saat kaydedilemedi.") }
+            catch (_: Exception) { result("Saat kaydedilemedi. Lütfen tekrar deneyin.") }
+        }
 
     private suspend fun uploadTrip(entity: TravelPlanEntity, uid: String) {
         val ticket = uploadAttempt.ticket()

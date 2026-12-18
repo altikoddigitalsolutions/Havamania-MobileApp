@@ -26,4 +26,13 @@ class TripLocationValidationTest {
         assertNotNull(tripLocationError(plan.copy(originCity = "İstanbul")))
         assertNull(tripLocationError(plan.copy(originCity = "İstanbul", originLatitude = 41.0, originLongitude = 29.0)))
     }
+    @Test fun explicitPartialOriginCannotSilentlyFallBackToDeviceLocation() {
+        val date = LocalDate.of(2026, 12, 17)
+        val plan = TravelPlan(city = "Ankara", latitude = 39.9, longitude = 32.8, startDate = date, endDate = date)
+        assertNotNull(tripLocationError(plan.copy(originLatitude = 41.0)))
+        assertNotNull(tripLocationError(plan.copy(originLongitude = 29.0)))
+        assertNotNull(tripLocationError(plan.copy(originLatitude = 0.0, originLongitude = 0.0)))
+        assertNotNull(tripLocationError(plan.copy(originLatitude = Double.NaN, originLongitude = 29.0)))
+        assertNull(tripLocationError(plan.copy(originLatitude = 41.0, originLongitude = 29.0)))
+    }
 }

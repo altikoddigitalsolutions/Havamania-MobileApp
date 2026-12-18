@@ -190,7 +190,7 @@ internal fun LoginContent(
     authState: AuthState, onSignIn: (String, String) -> Unit, onClearError: () -> Unit,
     onBack: () -> Unit, onNavigateToRegister: () -> Unit, onNavigateToForgotPassword: () -> Unit
 ) {
-    var email by remember { mutableStateOf("") }
+    var email by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     val focusManager = LocalFocusManager.current
     val passwordFocus = remember { FocusRequester() }
@@ -327,8 +327,8 @@ internal fun RegisterContent(
         }
     }
 
-    var name by remember { mutableStateOf("") }
-    var email by remember { mutableStateOf("") }
+    var name by rememberSaveable { mutableStateOf("") }
+    var email by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var confirmPassword by remember { mutableStateOf("") }
     var termsAccepted by remember { mutableStateOf(false) }

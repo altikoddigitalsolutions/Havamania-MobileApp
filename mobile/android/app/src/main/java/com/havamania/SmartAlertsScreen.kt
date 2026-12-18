@@ -92,7 +92,7 @@ fun SmartAlertsScreen(
                 AlertDivider()
                 AlertToggleRow(
                     title = "Kuvvetli Rüzgar",
-                    desc = "Rüzgar hızı 40 km/sa üzerine çıktığında bildir.",
+                    desc = "Rüzgâr hızı ${formatWindSpeed(40.0, LocalWindUnit.current)} üzerine çıktığında bildir.",
                     icon = Icons.Rounded.Air,
                     checked = config.windEnabled,
                     enabled = ready && !saving,

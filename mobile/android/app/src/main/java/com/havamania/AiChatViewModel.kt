@@ -25,7 +25,8 @@ import java.time.LocalDate
 enum class AssistantRequestState { IDLE, LOADING, SUCCESS, ERROR }
 
 
-class AiChatViewModel internal constructor(application: Application, private val auth: FirebaseAuth) : AndroidViewModel(application) {
+class AiChatViewModel internal constructor(application: Application, private val auth: FirebaseAuth,
+    consentGateway: AssistantConsentGateway? = null) : AndroidViewModel(application) {
     constructor(application: Application) : this(application, FirebaseAuth.getInstance())
     private val assistantRepository = AiAssistantRepository()
     var currentConversationId: String = java.util.UUID.randomUUID().toString()
@@ -37,7 +38,7 @@ class AiChatViewModel internal constructor(application: Application, private val
     private val currentUid: String get() = auth.currentUser?.uid ?: "legacy"
     private val _activeOwner = MutableStateFlow(currentUid)
     internal val activeOwner = _activeOwner.asStateFlow()
-    internal val assistantConsent = AssistantConsentController(viewModelScope, { currentUid })
+    internal val assistantConsent = AssistantConsentController(viewModelScope, { currentUid }, consentGateway ?: defaultAssistantConsentGateway())
     private val pendingMessages = AssistantPendingMessages()
     var tripQuestionError by mutableStateOf<String?>(null)
         private set
@@ -192,6 +193,8 @@ class AiChatViewModel internal constructor(application: Application, private val
         }
     }
 
+    internal var remoteConsentBlocked by mutableStateOf(false)
+        private set
     internal var photoAccessBlocked by mutableStateOf(false)
         private set
     private val pendingPhotos = mutableMapOf<String, List<AssistantPhoto>>()
@@ -219,7 +222,7 @@ class AiChatViewModel internal constructor(application: Application, private val
 
     fun addPhotos(uris: List<android.net.Uri>, selectionToken: String = photoSelectionToken()) {
         if (selectionToken != photoSelectionToken()) return
-        if (_isSending.value || preparingPhotos || photoAccessBlocked || !photosEnabled || assistantConsent.state.value.visible) return
+        if (_isSending.value || preparingPhotos || photoAccessBlocked || remoteConsentBlocked || !photosEnabled || assistantConsent.state.value.visible) return
         val available = ASSISTANT_MAX_PHOTOS - selectedPhotos.size
         if (available <= 0) { photoError = "Bir mesaja en fazla 4 fotoğraf ekleyebilirsin."; return }
         if (uris.isEmpty()) return
@@ -281,6 +284,7 @@ class AiChatViewModel internal constructor(application: Application, private val
         clearPhotos()
         photosEnabled = true
         photoAccessBlocked = false
+        remoteConsentBlocked = false
         _activeTravels.value = emptyList()
         tripQuestionError = null
         _messages.value = emptyList()
@@ -299,6 +303,7 @@ class AiChatViewModel internal constructor(application: Application, private val
     private fun startSession(owner: String) {
         conversationDeletion.watch(owner, currentConversationId)
         observePhotoPrivacy()
+        observeRemoteConsent()
         if (owner != "legacy") assistantConsent.load()
         loadActiveTravels()
         observeWeatherState()
@@ -328,6 +333,26 @@ class AiChatViewModel internal constructor(application: Application, private val
             context[kotlinx.coroutines.Job]?.ensureActive()
         }
         if (owner != currentUid) throw kotlinx.coroutines.CancellationException("Account changed")
+    }
+
+    private fun observeRemoteConsent() {
+        accountTasks.launch { owner ->
+            if (owner == "legacy") return@launch
+            var previouslyAccepted = false
+            assistantConsent.state.map { it.document?.accepted }.filterNotNull().distinctUntilChanged().collect { accepted ->
+                ensureOwner(owner)
+                if (accepted) {
+                    previouslyAccepted = true
+                    remoteConsentBlocked = false
+                } else if (previouslyAccepted) {
+                    remoteConsentBlocked = true
+                    pendingMessages.clear()
+                    clearPhotos()
+                    requestRunner.reset()
+                    if (_requestState.value == AssistantRequestState.LOADING) _requestState.value = AssistantRequestState.IDLE
+                }
+            }
+        }
     }
 
     private fun observePhotoPrivacy() {
@@ -460,7 +485,7 @@ class AiChatViewModel internal constructor(application: Application, private val
         }
         if (isRetry && _messages.value.any { it.retryRequestId == retryRequestId &&
                 (it.retryNotBefore ?: 0L) > System.currentTimeMillis() }) return false
-        if (photoAccessBlocked && (!isLocalAssistantPrompt(userPrompt) || selectedPhotos.isNotEmpty() || retryMessage?.photoCount?.let { it > 0 } == true)) {
+        if ((photoAccessBlocked || remoteConsentBlocked) && (!isLocalAssistantPrompt(userPrompt) || selectedPhotos.isNotEmpty() || retryMessage?.photoCount?.let { it > 0 } == true)) {
             assistantConsent.load(showLoading = true)
             return false
         }

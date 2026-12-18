@@ -84,7 +84,7 @@ class WeatherLateResponseDeviceTest {
             arrayOf(WeatherApiService::class.java)) { _, _, _ -> throw AssertionError("Unexpected API call") } as WeatherApiService
         return object : WeatherApiService by unused {
             override suspend fun getFullWeather(lat: Double, lon: Double, current: String, hourly: String,
-                daily: String, timezone: String, days: Int): OpenMeteoResponse = fetch()
+                daily: String, timezone: String, days: Int, speedUnit: String): OpenMeteoResponse = fetch()
         }
     }
     private fun response() = OpenMeteoResponse(latitude = 41.0, longitude = 29.0,

@@ -425,6 +425,7 @@ def update_assistant_consent(
     "/attachments",
     status_code=201,
     response_model=AssistantAttachmentReceipt,
+    responses={499: {"description": "Client disconnected before photo upload forwarding."}},
     openapi_extra={
         "requestBody": {
             "required": True,
@@ -453,6 +454,7 @@ async def upload_assistant_photo(
         MAX_BODY_BYTES,
         _upload_slots,
         check_upload_rate,
+        ensure_photo_client_connected,
         parse_photo,
         read_photo_body,
     )
@@ -485,6 +487,7 @@ async def upload_assistant_photo(
         ):
             raise BridgeError(413, "too_large", "Fotoğraf en fazla 8 MB olabilir.")
         body = await read_photo_body(request)
+        await ensure_photo_client_connected(request)
         photo, media_type = await run_in_threadpool(
             parse_photo, request.headers.get("content-type", ""), body
         )
@@ -499,6 +502,7 @@ async def upload_assistant_photo(
             assistant_consent.consent_state(db, owner), assistant_doc
         ):
             raise BridgeError(428, "consent_required", "Güncel asistan izni gerekiyor.")
+        await ensure_photo_client_connected(request)
         receipt = await run_in_threadpool(
             chatbot_bridge_client.upload,
             photo,

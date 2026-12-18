@@ -23,6 +23,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -81,6 +82,7 @@ internal fun AnimatedContentTransitionScope<NavBackStackEntry>.appScreenExitTran
 
 class WeatherPremiumActivity : ComponentActivity() {
     private val notificationTap by viewModels<NotificationTapViewModel>()
+    private val startupPresentation by viewModels<StartupPresentationViewModel>()
 
     private fun captureNotificationLaunch(incoming: Intent, restoring: Boolean = false): Boolean {
         if (incoming.action?.startsWith(NOTIFICATION_ACTION_PREFIX) != true &&
@@ -148,6 +150,9 @@ if (BuildConfig.DEBUG) {
 
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // A retained ViewModel distinguishes a rotation from a genuinely new process.
+        isReady = startupPresentation.completed
+        splashMinimumTimedOut = startupPresentation.completed
         val restoring = savedInstanceState != null
         if (!captureNotificationLaunch(intent, restoring)) captureInboxLaunch(intent, restoring)
 
@@ -185,7 +190,8 @@ if (BuildConfig.DEBUG) {
                 val activeRoute = navBackStackEntry?.destination?.route
                 val currentRoute = activeRoute ?: if (navigationOwner != null) Routes.ACCOUNT_LOADING else Routes.AUTH_WELCOME
 
-                var appState by remember { mutableStateOf("splash") }
+                var appState by remember { mutableStateOf(startupPresentation.initialScreen) }
+                SideEffect { if (appState == "main") startupPresentation.finish() }
                 LaunchedEffect(notificationTap.pendingInboxLaunch, navigationOwner, appState, isReady, activeRoute, deletionState.busy) {
                     val launch = notificationTap.pendingInboxLaunch ?: return@LaunchedEffect
                     val activeOwner = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
@@ -235,7 +241,7 @@ if (BuildConfig.DEBUG) {
 
                 // Splash Screen Minimum Duration Timer
                 LaunchedEffect(Unit) {
-                    kotlinx.coroutines.delay(1200) // Lowered for faster cold start, custom splash handles the rest
+                    if (!splashMinimumTimedOut) kotlinx.coroutines.delay(1200)
                     splashMinimumTimedOut = true
                 }
                 // Startup Logic: Execute critical path before showing anything
@@ -273,12 +279,12 @@ if (BuildConfig.DEBUG) {
 
                 // Splash Screen Logic
                 if (appState == "splash") {
-                    TravelInspiredSplashScreen(
-                        onNavigate = {
-                            appState = "main"
-                        },
-                        isReady = isReady
-                    )
+                    Box(Modifier.fillMaxSize().testTag("startup-splash")) {
+                        TravelInspiredSplashScreen(
+                            onNavigate = { appState = "main" },
+                            isReady = isReady
+                        )
+                    }
                 } else {
                     val hideBottomBarRoutes = listOf(
                         Routes.AUTH_WELCOME,
@@ -554,7 +560,12 @@ if (BuildConfig.DEBUG) {
                                         val tripId = backStackEntry.arguments?.getString("tripId") ?: ""
                                         TravelRouteWeatherScreen(
                                             tripId = tripId,
-                                            onBack = { navController.popActiveScreen(backStackEntry) }
+                                            onBack = { navController.popActiveScreen(backStackEntry) },
+                                            onOpenTrips = {
+                                                navController.navigateFromActiveScreen(backStackEntry, Routes.CALENDAR_ROOT) {
+                                                    accountTabOptions(Routes.CALENDAR_ROOT)
+                                                }
+                                            }
                                         )
                                     }
                                 }

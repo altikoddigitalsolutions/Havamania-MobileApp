@@ -96,7 +96,7 @@ class WeatherNotificationWorker(
     private suspend fun showNotification(item: NotificationItem): Boolean {
         val uid = item.userId
         val title = item.title
-        val message = item.message
+        val message = displayWindUnits(item.message, com.havamania.ui.theme.ThemeManager.getWindUnit(applicationContext, uid).first())
         if (NotificationDatabase.getDatabase(applicationContext).notificationDao().isDeletedAccountHash(accountOwnerHash(uid))) return false
         if (!canPublishFor(uid)) return false
         if (!PermissionHelper.hasNotificationPermission(applicationContext)) {

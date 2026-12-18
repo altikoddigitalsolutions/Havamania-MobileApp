@@ -13,7 +13,11 @@ internal fun routeNotificationClock(plan: TravelPlan, originTimezone: String?, n
     if (offsets.size != 1) return null // No silent shift through a DST gap or arbitrary overlap offset.
     val departure = local.toInstant(offsets.single())
     val day = now.atZone(zone).toLocalDate()
-    val key = "route_daily_${plan.userId}_${plan.id}_$day"
+    // A new departure or route needs a fresh forecast even if today's old alert is visible.
+    // Do not use updatedAt: writing the forecast itself advances that revision.
+    val input = "${departure.toEpochMilli()}|${plan.originLatitude}|${plan.originLongitude}|${plan.latitude}|${plan.longitude}"
+    val routeKey = notificationEventRecordId(plan.userId, "route_input", input)
+    val key = "route_daily_${plan.userId}_${plan.id}_${day}_$routeKey"
     return RouteNotificationClock(zone, departure, day, key, notificationEventRecordId(plan.userId, "route_daily", key))
 }
 @kotlinx.serialization.Serializable

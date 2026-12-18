@@ -23,7 +23,8 @@ interface WeatherApiService {
         @Query("hourly") hourly: String = "temperature_2m,weather_code,precipitation_probability",
         @Query("daily") daily: String = "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,uv_index_max,sunrise,sunset,wind_speed_10m_max,wind_gusts_10m_max",
         @Query("timezone") timezone: String = "auto",
-        @Query("forecast_days") days: Int = 10
+        @Query("forecast_days") days: Int = 10,
+        @Query("wind_speed_unit") speedUnit: String = "kmh"
     ): OpenMeteoResponse
 
     /** Güzergâh noktası için zengin saatlik veri (hissedilen, rüzgar, nem dahil). */

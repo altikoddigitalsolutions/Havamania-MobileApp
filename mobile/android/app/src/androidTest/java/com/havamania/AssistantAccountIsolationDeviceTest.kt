@@ -21,7 +21,7 @@ import org.junit.Test
 
 /** Production model + real named Auth SDK + isolated QA Room. No live account/backend mutations. */
 class AssistantAccountIsolationDeviceTest {
-    private suspend fun fixture(test: suspend (Application, FirebaseAuth, AiChatViewModel) -> Unit) {
+    private suspend fun fixture(gateway: AssistantConsentGateway? = null, test: suspend (Application, FirebaseAuth, AiChatViewModel) -> Unit) {
         assumeTrue(InstrumentationRegistry.getArguments().getString("firebaseEmulatorContract") == "true")
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val application = instrumentation.targetContext.applicationContext as Application
@@ -39,7 +39,7 @@ class AssistantAccountIsolationDeviceTest {
             instrumentation.runOnMainSync {
                 model = ViewModelProvider(store, object : ViewModelProvider.Factory {
                     @Suppress("UNCHECKED_CAST") override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                        AiChatViewModel(application, auth) as T
+                        AiChatViewModel(application, auth, gateway) as T
                 })[AiChatViewModel::class.java]
                 model.updateDraft("initial draft")
             }
@@ -234,4 +234,48 @@ class AssistantAccountIsolationDeviceTest {
             assertFalse(store.photoBlocked(owner))
         } finally { application.contentResolver.delete(uri, null, null); cleanPrivacy(application, owner) }
     } }
+
+    @Test fun remoteConsentRefreshDiscardsPhotosButKeepsDraftAndRejectsOldPickerResult() = runBlocking {
+        val gateway = object : AssistantConsentGateway {
+            @Volatile var document = AssistantConsentDocument(1, "Yerel uzak izin testi", "a".repeat(64), accepted = true)
+            override suspend fun load(owner: String) = document
+            override suspend fun save(owner: String, document: AssistantConsentDocument, health: Boolean): AssistantConsentDocument = error("No approval writes expected")
+            override suspend fun revoke(owner: String): Unit = error("No withdrawal writes expected")
+        }
+        fixture(gateway) { application, auth, model ->
+            val owner = auth.currentUser!!.uid
+            waitFor { model.assistantConsent.state.value.allowed }
+            val uri = attachPrivacyFixture(application, model)
+            try {
+                val oldToken = model.photoSelectionToken()
+                main { model.updateDraft("Uzak izin değişince taslağımı koru"); model.assistantConsent.onForeground() }
+                gateway.document = gateway.document.copy(accepted = false)
+                main { model.assistantConsent.onForeground() }
+                waitFor { model.remoteConsentBlocked && model.selectedPhotos.isEmpty() && !model.preparingPhotos }
+                assertFalse(AndroidAssistantWithdrawalStore().pending(owner))
+                assertFalse(AndroidAssistantWithdrawalStore().photoBlocked(owner))
+                main {
+                    assertEquals("Uzak izin değişince taslağımı koru", model.draft)
+                    assertNotEquals(oldToken, model.photoSelectionToken())
+                    model.addPhotos(listOf(uri), oldToken)
+                    assertFalse(model.preparingPhotos)
+                    assertFalse(model.sendMessage("Bu fotoğrafı yorumla", fromDraft = true))
+                    assertTrue(model.messages.value.isEmpty()); assertFalse(model.isSending.value)
+                }
+                waitFor { !model.assistantConsent.state.value.busy }
+                gateway.document = gateway.document.copy(accepted = true)
+                main { model.assistantConsent.onForeground() }
+                waitFor { model.assistantConsent.state.value.allowed && !model.remoteConsentBlocked }
+                main {
+                    model.assistantConsent.dismiss()
+                    assertTrue(model.selectedPhotos.isEmpty())
+                    model.addPhotos(listOf(uri), oldToken)
+                    assertFalse(model.preparingPhotos)
+                    model.addPhotos(listOf(uri))
+                }
+                waitFor { model.selectedPhotos.size == 1 && !model.preparingPhotos }
+                assertEquals("Uzak izin değişince taslağımı koru", model.draft)
+            } finally { application.contentResolver.delete(uri, null, null); cleanPrivacy(application, owner) }
+        }
+    }
 }

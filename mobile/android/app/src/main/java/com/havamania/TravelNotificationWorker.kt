@@ -132,7 +132,7 @@ class TravelNotificationWorker(
                 if (!canPublishFor(currentUid)) return Result.success()
                 val delivery = deliverLocalNotification(notificationItem, { notificationDao.reserveForDelivery(it) },
                     notificationDao::delete, complete = { notificationDao.completeDelivery(it.userId, it.id) },
-                    recovery = NotificationDeliveryRecovery.shared, publish = ::showSystemNotification)
+                    recovery = NotificationDeliveryRecovery.shared, publish = { showSystemNotification(it, analysisRevision) })
                 if (delivery == LocalNotificationDelivery.SKIPPED) return@forEach
 
                 // Güzergâh bildirimi kontrolü
@@ -209,7 +209,7 @@ class TravelNotificationWorker(
         if (!canPublishFor(plan.userId)) return false
         deliverLocalNotification(notificationItem, { notificationDao.reserveForDelivery(it) },
             notificationDao::delete, complete = { notificationDao.completeDelivery(it.userId, it.id) },
-                    recovery = NotificationDeliveryRecovery.shared, publish = ::showSystemNotification)
+                    recovery = NotificationDeliveryRecovery.shared, publish = { showSystemNotification(it, revision) })
         return false
     }
 
@@ -250,7 +250,8 @@ if (BuildConfig.DEBUG) {
             NotificationSessionEpoch.capture() == executionEpoch &&
             AccountDeletionManager.getInstance(applicationContext as android.app.Application).state.value.let { !it.pending && !it.busy }
 
-    private suspend fun showSystemNotification(item: NotificationItem): Boolean {
+    private suspend fun showSystemNotification(item: NotificationItem, tripRevision: Long): Boolean {
+        val tripId = item.relatedTripId ?: return false
         if (NotificationDatabase.getDatabase(applicationContext).notificationDao().isDeletedAccountHash(accountOwnerHash(item.userId))) return false
         if (!canPublishFor(item.userId)) return false
         if (!PermissionHelper.hasNotificationPermission(applicationContext)) {
@@ -268,13 +269,14 @@ if (BuildConfig.DEBUG) {
             notificationManager.createNotificationChannel(channel)
         }
 
+        val displayMessage = displayWindUnits(item.message, com.havamania.ui.theme.ThemeManager.getWindUnit(applicationContext, item.userId).first())
         val pendingIntent = notificationTapPendingIntent(applicationContext, item)
 
         val notification = NotificationCompat.Builder(applicationContext, channelId)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(item.title)
-            .setContentText(item.message)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(item.message))
+            .setContentText(displayMessage)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(displayMessage))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setOnlyAlertOnce(true)
             .setAutoCancel(true)
@@ -286,7 +288,12 @@ if (BuildConfig.DEBUG) {
             { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid },
             { !canPublishFor(item.userId) || !PermissionHelper.canPostToChannel(applicationContext, channelId) },
             enabled = { com.havamania.ui.theme.ThemeManager.getNotificationsEnabled(applicationContext, item.userId).first() },
-            stillReserved = { NotificationDatabase.getDatabase(applicationContext).notificationDao().ownsPendingDelivery(item.userId, item.id) }) {
+            stillReserved = {
+                val dao = WeatherDatabase.getDatabase(applicationContext).weatherDao()
+                NotificationDatabase.getDatabase(applicationContext).notificationDao().ownsPendingDelivery(item.userId, item.id) &&
+                    isCurrentTripNotification(dao.getTravelPlanByIdRaw(tripId)?.toDomain(), item.userId, tripId,
+                        tripRevision, dao.hasTripDeletion(item.userId, tripId))
+            }) {
             notificationManager.notify(notificationSystemTag(item), 0, notification)
         }
     }

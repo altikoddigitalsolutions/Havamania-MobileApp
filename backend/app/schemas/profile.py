@@ -19,7 +19,7 @@ class ProfileResponse(BaseModel):
 
 class ProfileUpdateRequest(BaseModel):
     temperature_unit: str | None = Field(default=None, pattern="^(C|F)$")
-    wind_unit: str | None = Field(default=None, pattern="^(kmh|mph)$")
+    wind_unit: str | None = Field(default=None, pattern="^(kmh|mph|ms|kn)$")
     theme: str | None = Field(default=None, pattern="^(light|dark|system)$")
     primary_location_id: str | None = None
     language: str | None = Field(default=None, pattern="^(tr|en)$")

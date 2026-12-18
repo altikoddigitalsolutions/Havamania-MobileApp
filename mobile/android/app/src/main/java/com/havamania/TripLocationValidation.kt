@@ -8,7 +8,8 @@ internal fun hasResolvedTripCoordinates(latitude: Double?, longitude: Double?): 
 
 internal fun tripLocationError(plan: TravelPlan): String? = when {
     !hasResolvedTripCoordinates(plan.latitude, plan.longitude) -> "Hedef konumunu arama önerilerinden seçin."
-    !plan.originCity.isNullOrBlank() && !hasResolvedTripCoordinates(plan.originLatitude, plan.originLongitude) ->
+    (!plan.originCity.isNullOrBlank() || plan.originLatitude != null || plan.originLongitude != null) &&
+        !hasResolvedTripCoordinates(plan.originLatitude, plan.originLongitude) ->
         "Kalkış noktasını arama önerilerinden seçin veya alanı boş bırakın."
     else -> null
 }

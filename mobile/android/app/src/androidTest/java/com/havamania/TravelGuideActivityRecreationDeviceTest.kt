@@ -23,7 +23,7 @@ class TravelGuideActivityRecreationDeviceTest {
     @Test fun tabletActualRecreationKeepsGuideDateAndFilter() = verify(false)
     private fun verify(phone: Boolean) {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        assertEquals("com.havamania", app.packageName)
+        assertTrue(app.packageName in setOf("com.havamania", "com.havamania.qa.lifecycle"))
         assertNull(FirebaseAuth.getInstance().currentUser)
         val database = Room.inMemoryDatabaseBuilder(app, WeatherDatabase::class.java).build()
         val store = ViewModelStore()

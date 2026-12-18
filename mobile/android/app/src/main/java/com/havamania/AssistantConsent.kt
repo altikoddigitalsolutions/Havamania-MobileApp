@@ -66,6 +66,7 @@ internal class AssistantConsentController(
     private var observedPrivacy: AssistantPhotoPrivacy? = null
     private var refreshAfterOperation = false
     private var lastSavedRevision: Long? = null
+    private var foregroundSeen = false
 
     private fun beginOperation(kind: ConsentOperation) {
         attempt = if (lastOperation == kind) attempt + 1 else 1
@@ -128,6 +129,15 @@ internal class AssistantConsentController(
         if (!visible) dismiss()
     }
 
+    /** Initial entry already has its bootstrap/read checks; subsequent foreground entries revalidate. */
+    fun onForeground() {
+        if (!foregroundSeen) { foregroundSeen = true; return }
+        if (uid() == "legacy" || mutable.value.busy || mutable.value.withdrawalPending) return
+        val visible = mutable.value.visible
+        load(review = visible, showLoading = visible, keepDocumentWhileLoading = true)
+        if (!visible) dismiss()
+    }
+
     fun close() { tasks.close() }
     fun dismiss() { dismissed = true; mutable.value = mutable.value.copy(visible = false) }
     fun open() = load(review = true)
@@ -142,7 +152,7 @@ internal class AssistantConsentController(
         return false
     }
 
-    fun load(review: Boolean = false, showLoading: Boolean = review) {
+    fun load(review: Boolean = false, showLoading: Boolean = review, keepDocumentWhileLoading: Boolean = false) {
         val owner = uid()
         if (stateOwner != owner) {
             reset()
@@ -164,7 +174,8 @@ internal class AssistantConsentController(
         operation?.cancel()
         reviewRequested = review
         beginOperation(ConsentOperation.LOAD)
-        publish(AssistantConsentState(busy = true, visible = showLoading, operation = ConsentOperation.LOAD))
+        publish(AssistantConsentState(document = mutable.value.document.takeIf { keepDocumentWhileLoading },
+            busy = true, visible = showLoading, operation = ConsentOperation.LOAD))
         operation = tasks.launch {
             try {
                 ensureCurrentOwner(owner)

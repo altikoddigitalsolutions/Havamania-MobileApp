@@ -60,7 +60,8 @@ fun WeatherDetailsPanel(
 
 @Composable
 fun DetailMetricGrid(data: WeatherData) {
-    val items = data.details
+    val unit = LocalWindUnit.current
+    val items = data.details.map { it.copy(value = weatherDetailWindValue(data, it, unit)) }
 
     if (items.isEmpty()) return
 
@@ -170,7 +171,7 @@ fun WeatherDetailCard(
             }
 
             Text(
-                text = data.value,
+                text = displayWindUnits(data.value, LocalWindUnit.current),
                 style = HavamaniaTheme.typography.cardTitle.copy(
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = 20.sp

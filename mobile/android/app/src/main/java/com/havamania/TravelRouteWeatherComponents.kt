@@ -246,7 +246,7 @@ fun TimelineWaypointItem(
                         )
                         if (weather.risk != RouteRisk.OK && !weather.riskReason.isNullOrBlank()) {
                             Text(
-                                text = "⚠️ ${weather.riskReason}",
+                                text = "⚠️ ${displayWindUnits(weather.riskReason.orEmpty(), LocalWindUnit.current)}",
                                 style = typography.caption.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
                                 color = if (weather.risk == RouteRisk.DANGER) colors.error else colors.warning
                             )

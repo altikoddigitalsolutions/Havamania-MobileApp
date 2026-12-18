@@ -46,7 +46,8 @@ enum class TemperatureUnit(val symbol: String, val title: String) {
 enum class WindSpeedUnit(val symbol: String, val title: String) {
     KMH("km/sa", "Kilometre/Saat"),
     MPH("mph", "Mil/Saat"),
-    MS("m/s", "Metre/Saniye")
+    MS("m/s", "Metre/Saniye"),
+    KNOT("kn", "Knot")
 }
 
 enum class PressureUnit(val symbol: String, val title: String) {
