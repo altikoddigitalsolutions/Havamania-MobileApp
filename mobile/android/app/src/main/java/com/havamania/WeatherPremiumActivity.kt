@@ -68,6 +68,19 @@ internal fun NavController.navigateFromActiveScreen(
 internal fun NavController.popActiveScreen(source: NavBackStackEntry): Boolean =
     currentBackStackEntry == source && popBackStack()
 
+/** An explicit escape from an invalid trip must not restore that trip's saved tab stack. */
+internal fun NavController.returnToTripList(source: NavBackStackEntry): Boolean {
+    if (currentBackStackEntry != source) return false
+    source.destination.parent?.firstOrNull {
+        it.route?.substringBefore('?') == Routes.CALENDAR_ROOT
+    }?.let { clearBackStack(it.id) }
+    return navigateFromActiveScreen(source, Routes.CALENDAR_ROOT) {
+        popUpTo(Routes.WEATHER_ROOT) { saveState = false }
+        launchSingleTop = true
+        restoreState = false
+    }
+}
+
 private val mainTabRoutes = setOf(Routes.WEATHER_ROOT, Routes.CALENDAR_ROOT, Routes.AI_ROOT, Routes.PROFILE_ROOT)
 
 private fun AnimatedContentTransitionScope<NavBackStackEntry>.isMainTabSwitch(): Boolean =
@@ -459,9 +472,8 @@ if (BuildConfig.DEBUG) {
                                                 navController.navigateFromActiveScreen(backStackEntry, Routes.AI_HISTORY)
                                             },
                                             onNavigateToTravelCreate = { city: String, date: String? ->
-                                                val encodedCity = android.net.Uri.encode(city)
                                                 navController.navigateFromActiveScreen(
-                                                    backStackEntry, "${Routes.CALENDAR_ROOT}?focusId=NEW&city=$encodedCity&date=$date"
+                                                    backStackEntry, Routes.createTravelPlan(city, date)
                                                 )
                                             }
                                         )
@@ -476,9 +488,7 @@ if (BuildConfig.DEBUG) {
                                             onNavigateToEditProfile = { navController.navigateFromActiveScreen(backStackEntry, Routes.EDIT_PROFILE) },
                                             onNavigateToPersonalization = { navController.navigateFromActiveScreen(backStackEntry, Routes.PERSONALIZATION) },
                                             onNavigateToTravels = {
-                                                navController.navigateFromActiveScreen(backStackEntry, Routes.CALENDAR_ROOT) {
-                                                    accountTabOptions(Routes.CALENDAR_ROOT)
-                                                }
+                                                navController.returnToTripList(backStackEntry)
                                             }
                                         )
                                     }
@@ -562,9 +572,7 @@ if (BuildConfig.DEBUG) {
                                             tripId = tripId,
                                             onBack = { navController.popActiveScreen(backStackEntry) },
                                             onOpenTrips = {
-                                                navController.navigateFromActiveScreen(backStackEntry, Routes.CALENDAR_ROOT) {
-                                                    accountTabOptions(Routes.CALENDAR_ROOT)
-                                                }
+                                                navController.returnToTripList(backStackEntry)
                                             }
                                         )
                                     }

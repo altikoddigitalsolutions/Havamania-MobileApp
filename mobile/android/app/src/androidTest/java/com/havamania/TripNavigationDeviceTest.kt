@@ -27,6 +27,50 @@ import org.junit.Test
 
 class TripNavigationDeviceTest {
     @get:Rule val compose = createComposeRule()
+    @Test fun assistantCreateArgumentsCannotReplaceFocusOrCity() {
+        lateinit var nav: NavHostController
+        compose.setContent {
+            nav = rememberNavController()
+            NavHost(nav, startDestination = Routes.WEATHER_ROOT) {
+                composable(Routes.WEATHER_ROOT) {}
+                composable("${Routes.CALENDAR_ROOT}?focusId={focusId}&city={city}&date={date}",
+                    listOf("focusId", "city", "date").map { name ->
+                        navArgument(name) { type = NavType.StringType; nullable = true; defaultValue = null }
+                    }) {}
+            }
+        }
+        val city = "İzmir / A+B?&#%"
+        val date = "2026-12-25&focusId=old-trip&city=other"
+        compose.runOnIdle {
+            nav.navigate(Routes.createTravelPlan(city, date))
+            val args = requireNotNull(nav.currentBackStackEntry?.arguments)
+            assertEquals("NEW", args.getString("focusId"))
+            assertEquals(city, args.getString("city"))
+            assertEquals(date, args.getString("date"))
+        }
+    }
+    @Test fun assistantMissingDateStaysAbsentAndValidDateIsPreserved() {
+        lateinit var nav: NavHostController
+        compose.setContent {
+            nav = rememberNavController()
+            NavHost(nav, startDestination = Routes.WEATHER_ROOT) {
+                composable(Routes.WEATHER_ROOT) {}
+                composable("${Routes.CALENDAR_ROOT}?focusId={focusId}&city={city}&date={date}",
+                    listOf("focusId", "city", "date").map { name ->
+                        navArgument(name) { type = NavType.StringType; nullable = true; defaultValue = null }
+                    }) {}
+            }
+        }
+        compose.runOnIdle {
+            for (date in listOf(null, "", "  ", "2026-12-25")) {
+                nav.navigate(Routes.createTravelPlan("Balıkesir", date))
+                assertEquals(date?.takeIf { it.isNotBlank() }, nav.currentBackStackEntry?.arguments?.getString("date"))
+                assertEquals("Balıkesir", nav.currentBackStackEntry?.arguments?.getString("city"))
+                assertEquals("NEW", nav.currentBackStackEntry?.arguments?.getString("focusId"))
+                nav.popBackStack()
+            }
+        }
+    }
 
     @Test fun systemAndToolbarBackCloseGuideBeforeLeavingCalendar() {
         val guideOpen = mutableStateOf(true)

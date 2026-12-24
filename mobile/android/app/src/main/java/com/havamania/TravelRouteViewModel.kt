@@ -277,7 +277,7 @@ class TravelRouteViewModel @JvmOverloads constructor(application: Application,
             )
             coroutineContext.ensureActive()
             if (routeJob !== analysisRouteJob || plan.userId != currentOwner()) return@coroutineScope
-            if (weatherResults.all { it == null }) {
+            if (weatherResults.size != forecastPoints.size || weatherResults.all { it == null }) {
                 _analysisError.value = "Güzergâh için hava tahmini alınamadı. Daha sonra tekrar deneyin."
                 return@coroutineScope
             }

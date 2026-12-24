@@ -19,7 +19,7 @@ class RouteWeatherEnrichmentDeviceTest {
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private fun main(block: () -> Unit) = instrumentation.runOnMainSync(block)
     private suspend fun waitFor(condition: () -> Boolean) = withTimeout(10000) { while (!condition()) delay(20) }
-    private class Services(val mode: String) : RouteAnalysisServices {
+    private class Services(var mode: String) : RouteAnalysisServices {
         val weatherEntered = CompletableDeferred<Unit>()
         val weatherRelease = CompletableDeferred<Unit>()
         val nameEntered = CompletableDeferred<Unit>()
@@ -30,6 +30,11 @@ class RouteWeatherEnrichmentDeviceTest {
         override suspend fun weatherAtBatch(points: List<GeoPoint>, etas: List<Long?>): List<WaypointWeather?> {
             weatherEntered.complete(Unit)
             if (mode == "weather") withContext(NonCancellable) { weatherRelease.await() }
+            if (mode == "empty") return points.map { null }
+            if (mode == "weatherFailure") throw IOException("Controlled refresh failure")
+            if (mode == "short") return points.dropLast(1).map { sample }
+            if (mode == "extra") return points.map { sample } + sample
+            if (mode == "partial") return points.mapIndexed { index, _ -> if (index == 0 || index == points.lastIndex) sample else null }
             return points.map { sample }
         }
         override suspend fun placeName(point: GeoPoint): String? {
@@ -139,6 +144,54 @@ class RouteWeatherEnrichmentDeviceTest {
             assertEquals(firstCalls * 2, services.nameCalls.get())
             assertTrue(model.isAnalyzed.value)
             assertNull(model.analysisError.value)
+        }
+    }
+    @Test fun failedRefreshPreservesPreviousAnalysisAndRetryCanReplaceIt() = runBlocking {
+        for (failure in listOf("empty", "weatherFailure")) {
+            val services = Services("ready")
+            fixture(services) { model, _ ->
+                withTimeout(10000) { analyze(model).join() }
+                val previous = model.waypoints.value
+                val namesBefore = services.nameCalls.get()
+                main { services.mode = failure }
+                withTimeout(10000) { analyze(model).join() }
+                assertTrue(model.isAnalyzed.value); assertFalse(model.isAnalyzing.value)
+                assertNotNull(model.analysisError.value)
+                assertEquals(previous, model.waypoints.value)
+                assertEquals(services.sample, model.startWeather.value)
+                assertEquals(services.sample, model.endWeather.value)
+                assertEquals(namesBefore, services.nameCalls.get())
+                main { services.mode = "ready" }
+                withTimeout(10000) { analyze(model).join() }
+                assertNull(model.analysisError.value)
+                assertFalse(model.isAnalyzing.value)
+                assertTrue(services.nameCalls.get() > namesBefore)
+            }
+        }
+    }
+    @Test fun mismatchedBatchDoesNotPublishAnAnalysisOrStartNameLookups() = runBlocking {
+        for (mode in listOf("short", "extra")) {
+            val services = Services(mode)
+            fixture(services) { model, _ ->
+                withTimeout(10000) { analyze(model).join() }
+                assertFalse(model.isAnalyzed.value); assertFalse(model.isAnalyzing.value)
+                assertNotNull(model.analysisError.value)
+                assertNull(model.startWeather.value); assertNull(model.endWeather.value)
+                assertTrue(model.waypoints.value.all { it.weather == null })
+                assertEquals(0, services.nameCalls.get())
+            }
+        }
+    }
+    @Test fun partialWeatherKeepsEndpointDataAndMarksMissingIntermediateForecasts() = runBlocking {
+        val services = Services("partial")
+        fixture(services) { model, _ ->
+            withTimeout(10000) { analyze(model).join() }
+            assertTrue(model.isAnalyzed.value); assertTrue(model.hasIncompleteForecast.value)
+            assertNull(model.analysisError.value)
+            assertEquals(services.sample, model.startWeather.value)
+            assertEquals(services.sample, model.endWeather.value)
+            assertTrue(model.waypoints.value.isNotEmpty())
+            assertTrue(model.waypoints.value.all { it.weather == null })
         }
     }
 }

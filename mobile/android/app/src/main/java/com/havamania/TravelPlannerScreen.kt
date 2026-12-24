@@ -131,9 +131,12 @@ fun TravelPlannerScreen(
 
     LaunchedEffect(initialCity, initialTripType, initialStartDate) {
         if (initialCity != null && !editor.initialHandled) {
-            val start = try {
-                if (initialStartDate != null) LocalDate.parse(initialStartDate) else LocalDate.now()
-            } catch(e: Exception) { LocalDate.now() }
+            val start = suggestedTravelDate(initialStartDate, today)
+            if (start == null) {
+                editor = editor.copy(initialHandled = true)
+                snackbarHostState.showSnackbar(INVALID_SUGGESTED_TRAVEL_DATE)
+                return@LaunchedEffect
+            }
 
             plannerState = plannerState.copy(date = start.toString())
 

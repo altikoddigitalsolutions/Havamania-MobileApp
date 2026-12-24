@@ -33,5 +33,10 @@ object Routes {
 
     internal fun calendarTrip(tripId: String) = "$CALENDAR_ROOT?focusId=${encodeTripId(tripId)}"
 
+    internal fun createTravelPlan(city: String, date: String?): String = buildString {
+        append("$CALENDAR_ROOT?focusId=NEW&city=${encodeTripId(city)}")
+        if (!date.isNullOrBlank()) append("&date=${encodeTripId(date)}")
+    }
+
     private fun encodeTripId(tripId: String) = URLEncoder.encode(tripId, "UTF-8").replace("+", "%20")
 }

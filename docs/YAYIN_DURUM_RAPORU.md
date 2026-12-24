@@ -2092,3 +2092,86 @@ Karşılaştırma takipleri: çözüm onayının kaybolması/zaman aşımında g
 - Üç yeni gerçek ViewModel cihaz testi: NoRoute ve Error, üç GPS başarısızlığı, beklenmeyen sağlayıcı hatası sonrası loadTrip ile başarılı toparlanma. Dört geç yanıt ve beş hava/ad zenginleştirme testiyle birlikte Samsung SM-T500/API31 üzerinde OK (12 tests), 0,645 saniye.
 - İzole APK/test APK derlemesi başarılı: 3 dakika 23 saniye. İki kod/test dosyası +100/-1 satır (rapor hariç). JVM testleri bu tur yeniden çalıştırılmadı; önceki 1207 sonucu korunuyor.
 - Testler kontrollü sağlayıcılarla yapıldı; gerçek GPS/izin penceresi, canlı rota servisi ve tam ekran görsel kabulü açık. İzole QA paketleri kaldırıldı; geçici Firebase yapılandırması temizlendi. Kullanıcı verisi değiştirilmedi; push/AAB yapılmadı.
+
+## 2026-12-21 — Kalkış saat dilimi hata ve zaman aşımı doğrulaması
+- Yeni RouteClockRecoveryDeviceTest: boş/geçersiz saat dilimi ve IOException durumlarında saat/clock boş, bekleme kapalı; analyzeWeather hava servisine çağrı yapmıyor. Aynı ViewModel yeniden yüklemede geçerli Europe/Istanbul saatiyle toparlanıyor.
+- Gerçek 10 saniyelik saat dilimi sınırı beklendi; zaman aşımı sonrasında yeniden deneme başarılı oldu. Ayrı testte eski saat dilimi çağrısı NonCancellable ile bekletilip rota değiştikten sonra serbest bırakıldı; yeni rotanın saatini değiştirmedi.
+- Samsung SM-T500/API31 üzerinde üç yeni saat dilimi testi ve üç rota hata toparlama testi birlikte geçti: OK (6 tests), 10,56 saniye. İzole APK/test APK derlemesi başarılı: 1 dakika 57 saniye.
+- Üretim hatası saptanmadı; bir cihaz test dosyası +106/-0 satır eklendi (rapor hariç). Önceki 1207 JVM sonucu korunuyor; bu tur yeniden çalıştırılmadı. Kontrollü servislerle gerçek ViewModel sınandı; canlı saat dilimi/hava servisi ve tam ekran görsel kabulü açık.
+- Kullanıcı verileri değiştirilmedi. İzole test paketleri ve geçici QA yapılandırması temizlendi; push/AAB yapılmadı.
+
+## 2026-12-21 — Başarısız hava yenilemesinin görünür olması
+- Hazır analizden sonra yenileme başarısız olduğunda ViewModel eski veriyi koruyordu, fakat RouteContent analiz edilmiş dalında analysisError gösterilmiyordu. Kullanıcı önceki verinin gösterildiğini fark edemiyordu.
+- Analiz edilmiş görünümde açık önceki veri uyarısı, hata ayrıntısı ve tekrar deneme düğmesi eklendi. Yenileme sürerken ilerleme metni gösteriliyor; başarılı yeniden denemede uyarı kalkıyor. Mevcut hava verisi korunuyor.
+- Yeni ViewModel testi tamamen boş tahmin ve IOException yanıtlarında durak/başlangıç/varış havasının korunmasını, ek ad sorgusu yapılmamasını ve sonraki başarılı denemeyi doğruluyor. Yeni Compose testi gerçek RouteContent içinde uyarı, tıklama ve ilerleme/normal görünüm geçişini sınadı.
+- Samsung SM-T500/API31 üzerinde altı ViewModel ve üç arayüz testi birlikte geçti: OK (9 tests), 6,181 saniye. İzole derleme başarılı: 4 dakika 11 saniye. Üç kod/test dosyası +67/-2 satır (rapor hariç).
+- JVM testleri bu tur yeniden çalıştırılmadı; önceki 1207 sonucu korunuyor. Kontrollü servisler ve izole QA uygulaması kullanıldı; kullanıcı verileri değiştirilmedi. Gerçek canlı servis/full-screen kabulü ve kısmi toplu yanıtların kapsamlı denetimi açık. QA paketleri ve geçici yapılandırma temizlendi; push/AAB yapılmadı.
+
+## 2026-12-21 — Eksik/fazla toplu hava yanıtında durak eşleşmesi
+- RouteWeatherProvider konum sayısıyla eşleşmeyen toplu yanıtı artık kullanmıyor; doğru sayıda null sonuç dönüyor. Önceden kısa listedeki kalan elemanlar sırayla başka durağa atanabilirdi. Fazla eleman da sessizce yok sayılmıyor. Ek otomatik ağ çağrısı yok.
+- TravelRouteViewModel ayrıca hava sonucu sayısını kendi istek sayısıyla doğruluyor. Uyuşmazsa analiz yayınlamıyor ve ad sorgusu başlatmıyor. Hazır analiz varsa önceki veri/hata uyarısı akışı korunuyor.
+- Sayı doğru olduğunda tek noktada hourly verisi olmaması yalnız o noktayı boş bırakıyor; diğer tahminler yer değiştirmiyor. Cihaz testinde başlangıç/varış havası korunurken ara noktalar null ve hasIncompleteForecast=true kaldı.
+- İki yeni sağlayıcı JVM testi, iki yeni ViewModel cihaz testi eklendi. Tüm JVM paketi: 1209 test, 0 başarısızlık/hata. Samsung SM-T500/API31 üzerinde sekiz ViewModel ve üç Compose testi: OK (11 tests), 6,132 saniye. Birleşik derleme/test paketi: 4 dakika 45 saniye.
+- Bu adım dört kod/test dosyasında +51/-1 satır (rapor hariç). Testler kontrollü yanıtlarla yapıldı; canlı servisin sıra/koordinat doğrulaması ve tam ekran uçtan uca kabulü açık. İzole QA paketleri/geçici yapılandırma temizlendi; kullanıcı verisi değiştirilmedi; push/AAB yapılmadı.
+
+## 2026-12-21 — Tahmini olmayan durağın detayına erişim
+- TimelineWaypointItem hava verisi null olduğunda tıklamayı kapatıyordu. Veri olmayan durak da artık açılabiliyor; mevcut detay kartı tahmin yok bilgisini gösteriyor ve sıcaklık/hava simgesi uydurmuyor. Durak adı ve geçiş saati erişilebilir kalıyor.
+- Detay kartında null ETA için kullanılan --:-- yerine ortak formatRouteMoment kullanıldı; saat bilinmediğinde diğer alanlarla tutarlı Saat bilinmiyor metni gösteriliyor.
+- Üç yeni Compose testi 320dp telefon alanında 1,6 yazı ölçeğiyle açık/koyu temaları kapsıyor: veri olmayan durağı aç/kapat, analiz öncesi durumun tahmin hatasından ayrılması, kısmi analiz uyarısının görünmesi. Altı mevcut saat/yenileme ve native harita testiyle birlikte Samsung SM-T500/API31 üzerinde OK (9 tests), 14,747 saniye.
+- İzole APK/test APK derlemesi başarılı: 3 dakika 23 saniye. Üç kod/test dosyası +81/-4 satır (rapor hariç). Önceki 1209 JVM sonucu korunuyor; bu tur tekrar çalıştırılmadı.
+- Gerçek üretim bileşenleri sentetik verilerle sınandı; tam canlı güzergâh ekranı ve tüm cihaz/tema görsel matrisi açık. Kullanıcı verileri değiştirilmedi. İzole QA paketleri/geçici yapılandırma temizlendi; push/AAB yapılmadı.
+
+## 2026-12-21 — Native haritanın yaşam döngüsü sahibine bağlanması
+- rememberMapViewWithLifecycle bağlam/sahip değişiminde eski MapView'i yeniden kullanabiliyordu; önceki DisposableEffect onu yok etmiş olabilirdi. MapView context/lifecycle anahtarlarına, gözlemci MapView'e bağlandı; temizleme etkisi ikisini izliyor.
+- RouteMapSurface AndroidView'i mapView anahtarıyla yeniden oluşturuyor. Güzergâh ekranındaki map/style referansları yeni MapView'de sıfırlanıyor. MapLayer kapandıktan sonra geç map/style hazır callback'i yeni ekran referanslarına yazmıyor.
+- İki yeni cihaz testi gerçek çevrimdışı MapLibre haritasında yaşam döngüsü sahibi değişimi ve görünüm kaldırılıp geri eklenmesini sınadı. Yeni örnek kimliği, eski sahibin observerCount=0 olması ve yeni işaretçiye gerçek dokunmanın çalışması doğrulandı.
+- Samsung SM-T500/API31 üzerinde iki yeni ve üç mevcut seçim/işaretçi testi birlikte geçti: OK (5 tests), 17,851 saniye. İzole derleme başarılı: 3 dakika 16 saniye. İki kod/test dosyası +112/-10 satır (rapor hariç).
+- Önceki 1209 JVM sonucu korunuyor; bu tur tekrar çalıştırılmadı. Callback gecikmesi için ayrı zorlanmış MapLayer testi, gerçek Activity döndürme/tüm ekran kabulü, canlı harita katmanları ve heap/native bellek profillemesi açık; genel memory leak olmadığı iddia edilmiyor. Kullanıcı verileri değiştirilmedi; QA paketleri/geçici yapılandırma temizlendi; push/AAB yapılmadı.
+
+## 2026-12-21 — Gerçek gecikmeli stil yanıtında callback koruması
+- MapLayer'ın hazır/stil bağlama etkisi BindRouteMapStyle bileşenine çıkarıldı. Üretimde aynı OpenFreeMap adresi kullanılıyor. Etki mapView/styleUrl anahtarlarıyla çalışıyor ve rememberUpdatedState ile güncel callback'i kullanıyor.
+- Yeni iki cihaz testi tabletteki 127.0.0.1 HTTP sunucusunda stil yanıtını bekletti. İlkinde bağlama efekti kaldırıldıktan sonra yanıt serbest bırakıldı; native getStyle callback'i yüklemenin gerçekten tamamlandığını doğruladı, kapalı bağlama callback'i çağrılmadı. İkincide açık bağlamanın callback'i yükleme sırasında değiştirildi; sonuç yalnız güncel alıcıya ulaştı.
+- İki yeni test, iki önceki yaşam döngüsü ve bir işaretçi testiyle Samsung SM-T500/API31 üzerinde birlikte geçti: OK (5 tests), 15,208 saniye. İzole APK/test APK derlemesi başarılı: 3 dakika 11 saniye.
+- Bir üretim dosyasında bağlama mantığı ayrıştırıldı, 87 satırlık cihaz test dosyası eklendi. Bu tur yeni üretim hatası bulunmadı; önceki geç callback koruması gerçek native stil yüklemesiyle doğrulandı. Önceki 1209 JVM sonucu korunuyor; yeniden çalıştırılmadı.
+- Gecikmeli stil bağlantısı kabulü bu dar kapsamda tamamlandı. GetMapAsync öncesi ayrı zorlanmış gecikme, gerçek Activity dönüşü/tam ekran akışı, canlı harita katmanları ve bellek profili açık. İnternet/kullanıcı hesabı kullanılmadı; QA paketleri/geçici yapılandırma temizlendi; push/AAB yapılmadı.
+
+## 2026-12-21 — Haritanın gerçek Activity yeniden oluşturma/yön değişimi kabulü
+- Debug-only RouteMapRecreationTestActivity üretimdeki rememberMapViewWithLifecycle, RouteMapSurface ve BindRouteMapStyle bileşenlerini kullanıyor. Yalnız com.havamania.qa.lifecycle paketinde ve 127.0.0.1 stil adresiyle çalışabiliyor; dışa açık değil.
+- İki yeni cihaz testi gerçek ActivityScenario.recreate ve portre → yatay → portre akışını sınadı. Her adımda farklı Activity ve MapView, eski Activity.isDestroyed=true, rememberSaveable durumunun korunması ve yeni harita işaretçisine gerçek dokunma doğrulandı. Gerçek configuration.orientation değeri de kontrol edildi.
+- İki yeni test, iki gecikmeli stil ve iki lifecycle testiyle Samsung SM-T500/API31 üzerinde birlikte geçti: OK (6 tests), 15,925 saniye. İzole APK/test APK derlemesi başarılı: 3 dakika 28 saniye.
+- Üretim hatası bulunmadı; üç debug/test dosyası +136/-0 satır eklendi (rapor hariç). Release kaynakları bu adımda değiştirilmedi. Önceki 1209 JVM sonucu korunuyor; tekrar çalıştırılmadı.
+- Bu kabul izole harita hostuna aittir. Gerçek WeatherPremiumActivity/NavHost içindeki güzergâh ekranı, splash/navigasyon dönüşü, canlı harita katmanları ve heap/native bellek profili açık. Kullanıcı hesabına dokunulmadı; QA paketleri/geçici yapılandırma temizlendi; push/AAB yapılmadı.
+
+## 2026-12-21 — Tam güzergâh ekranında telefon/tablet yerleşim geçişi
+- Üretimdeki MapLayer alanına Güzergâh haritası erişilebilirlik açıklaması eklendi. Stil adresi composition local üzerinden testte yerel sunucuya yönlendirilebiliyor; üretim varsayılanı aynı OpenFreeMap adresi.
+- Yeni test gerçek TravelRouteWeatherScreen ve TravelRouteViewModel'i kontrollü seyahat/rota servisleriyle açıyor. 390dp telefon → 800dp tablet yatay → telefon konfigürasyonlarında açık ara durak detayı korunuyor, tek harita semantik alanı kalıyor ve detay kapatma düğmesi çalışıyor.
+- Bu test Activity yeniden oluşturması değil, aynı kompozisyonda responsive dallar arasında kontrollü geçiştir; önceki gerçek Activity dönüşü testini tamamlayan ayrı bir kapsama sahiptir. Native harita stili tabletteki HTTP sunucusundan geliyor; kullanıcı hesabı kullanılmıyor.
+- Yeni test, üç eksik tahmin ve üç saat/yenileme UI testiyle Samsung SM-T500/API31 üzerinde birlikte geçti: OK (7 tests), 13,71 saniye. İzole derleme başarılı: 3 dakika 17 saniye. İki kod/test dosyası +119/-2 satır (rapor hariç).
+- Yeni yerleşim hatası saptanmadı; harita erişilebilirliği iyileştirildi. Önceki 1209 JVM sonucu korunuyor; tekrar çalıştırılmadı. WeatherPremiumActivity/NavHost ile girişten başlayan tam dönüş/navigasyon akışı, canlı servisler ve bellek profili açık. QA paketleri/geçici yapılandırma temizlendi; push/AAB yapılmadı.
+
+## 2026-12-21 — Telefon/tablet rota hata açıklamalarının birleştirilmesi
+- Telefon görünümü NoRoute/Error durumunu Harita verisi yüklenemedi diye açıklıyor, tablet görünümü ise aynı harita alanında açıklama göstermiyordu. Ortak RouteMapStatusOverlay ile yinelenen çizim kaldırıldı; sürüş rotası bulunamaması, rota yükleme hatası, eksik konum, silinen seyahat ve yeniden yükleme açıklamaları iki yerleşimde aynı.
+- Tam TravelRouteWeatherScreen testine NoRoute durumunu telefon/tablette kontrol etme, eski yanlış harita mesajının bulunmaması, Rotayı tekrar yükle düğmesine tıklayıp tek sağlayıcı çağrısıyla toparlanma ve açık seyahati kaldırdıktan sonra Seyahatlere dön callback'inin bir kez çalışması eklendi.
+- Genişletilmiş tam ekran testi, bir hatalı konum ve iki eksik seyahat bileşen testiyle Samsung SM-T500/API31 üzerinde birlikte geçti: OK (4 tests), 13,268 saniye. İzole derleme başarılı: 3 dakika 14 saniye. Bir üretim dosyası ve bir cihaz test dosyası değişti; rapor ayrıca güncellendi.
+- Önceki 1209 JVM sonucu korunuyor; yeniden çalıştırılmadı. Kontroller sentetik seyahat/kontrollü servisler ve yerel harita stiliyle yapıldı. Gerçek GPS/izin penceresi ve NavHost'un gerçek seyahat listesine geçişi bu tur doğrulanmadı; yalnız callback ve tam ekran kontrol akışı sınandı. Kullanıcı verisi değiştirilmedi; QA paketleri/geçici yapılandırma temizlendi; push/AAB yapılmadı.
+
+## 2026-12-21 — Hatalı seyahatten listeye dönüşte eski navigasyon yığını
+- Güzergâh ekranının onOpenTrips bağlantısı normal sekmelerin saveState/restoreState ayarlarını kullanıyordu. Açık dönüş için aktif kaynak kontrolü yapan returnToTripList eklendi; eski güzergâhı kaydetmeden hava köküne kadar çıkıp odak kimliği olmayan takvim listesini açıyor.
+- İlk cihaz turunda 7 testten 1'i başarısız oldu: açık dönüş sonrası başka sekmeye gidip takvime dönünce önceden kaydedilmiş güzergâh geri gelebiliyordu. Düzeltmeye takvim hedefinin eski saved back stack kaydını clearBackStack(destinationId) ile temizleme eklendi. Aktif olmayan kaynak bu temizliği yapamıyor.
+- Üç yeni test gerçek NavHost/NavController ve üretim RouteErrorState düğmesini kullanıyor: takvimden açılan hatalı seyahat, takvim geçmişi olmayan doğrudan güzergâh, eski odaklı takvim/güzergâh kaydı ve sonraki sekme dönüşü. Hedef rota, focusId=null, önceki ekranın hava kökü olması, geri dönüş ve geç kaynak çağrısının reddi doğrulandı.
+- Son tur Samsung SM-T500/API31: üç yeni + dört mevcut navigasyon testi OK (7 tests), 10,45 saniye. İlk derleme 3 dakika 46 saniye; düzeltme sonrası derleme 3 dakika 13 saniye başarılı. İki kod/test dosyası +116/-3 satır (rapor hariç).
+- Önceki 1209 JVM sonucu korunuyor; yeniden çalıştırılmadı. Test gerçek navigasyon altyapısını kullanıyor, fakat takvim/hava içerikleri sade test hedefleri; WeatherPremiumActivity girişten başlayan tüm ekran/Firebase kabulü açık. Kullanıcı verileri değiştirilmedi; QA paketleri/geçici yapılandırma temizlendi; push/AAB yapılmadı.
+
+## 2026-12-24 — Asistan oluşturma bağlantısı ve profilden seyahat listesi
+- Asistanın seyahat oluşturma URL'si ortak Routes.createTravelPlan üzerinden üretiliyor. Şehir ve tarih ayrı ayrı kodlanıyor; null/boş tarih alanı hiç eklenmiyor. Önceden tarih ham ekleniyor ve null tarih literal null metnine dönüşüyordu. focusId=NEW korunuyor; tarih içindeki query karakterleri başka alanı değiştiremiyor.
+- Profilin Seyahatlerim bağlantısı eski takvim/güzergâh yığınını restore edebiliyordu. Artık önceki adımın returnToTripList işlemini kullanarak odaksız liste açıyor ve eski kayıtlı takvim yığınını temizliyor.
+- İki yeni gerçek NavController testi özel karakterli şehir/tarih, null/boş/geçerli tarih ve NEW odağını doğruluyor. Ek profil testi önceden kaydedilmiş odaklı seyahatin liste yerine geri gelmediğini sınadı. Önceki kimlik/bildirim/navigasyon kontrolleriyle Samsung SM-T500/API31: OK (10 tests), 15,298 saniye.
+- İzole APK/test APK derlemesi başarılı: 4 dakika 20 saniye. Dört kod/test dosyası bu adımda +65/-5 satır değişti (rapor hariç). Önceki 1209 JVM sonucu korunuyor; yeniden çalıştırılmadı.
+- Gerçek navigasyon altyapısı ve üretim yönlendirme fonksiyonları sınandı; tarih formatı denetimi mevcut planlayıcı akışında kalıyor. Gerçek asistan yanıtı → form doldurma → kaydetme ve tam profil ekranından geçiş/Firebase kabulü açık. Kullanıcı hesabı kullanılmadı; QA paketleri/geçici yapılandırma temizlendi; push/AAB yapılmadı.
+
+## 2026-12-24 — Geçersiz öneri tarihinin sessizce bugüne dönüşmemesi
+- TravelPlannerScreen geçersiz öneri tarihini LocalDate.now ile değiştirip form açıyordu. suggestedTravelDate ile eksik tarih isteğe bağlı olarak takvimdeki today değerini kullanıyor; bozuk/imkânsız/geçmiş tarih form açmadan açıklamayla reddediliyor. initialHandled işareti tekrarlı açılışı engelliyor.
+- Beş yeni JVM testi: eksik tarih, geçerli/kenar boşluklu tarih, bozuk/imkânsız/query karakterli tarih, geçmiş tarih, bugün. Tüm JVM paketi: 1214 test, 0 başarısızlık/hata. İzole birleşik derleme/test: 5 dakika 6 saniye başarılı.
+- Üç yeni cihaz testi gerçek TravelPlannerScreen/TravelViewModel ve bellek içi Room ile çalışıyor: geçerli tarih formdaki iki tarih alanına aynen aktarılıyor; düzenlenen şehir taslağı StateRestorationTester ile korunuyor; bozuk/geçmiş tarihte açıklama var ve Yeni Seyahat formu yok. Üç mevcut gerçek Activity düzenleyici yenileme testiyle Samsung SM-T500/API31: OK (6 tests), 25,399 saniye.
+- Dört kod/test dosyası +124/-3 satır (rapor hariç). Tablet başlangıçta kilitliydi; kullanıcı açtıktan sonra geçici ADB kopması giderildi ve testler çalıştı.
+- Yeni form testi Compose kayıtlı durum restorasyonudur; mevcut düzenleyici testleri ayrıca gerçek Activity yenilemesini kapsıyor. Canlı asistan yanıtından konum seçip seyahat kaydetme/Firebase kabulü açık. Sentetik veriler ve yerel bellek veritabanı kullanıldı; kullanıcı verileri değiştirilmedi. QA paketleri/geçici yapılandırma temizlendi; push/AAB yapılmadı.

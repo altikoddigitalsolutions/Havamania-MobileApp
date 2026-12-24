@@ -108,6 +108,8 @@ class RouteWeatherProvider(
             val lons = points.map { it.longitude }
 
             val responses = api.getBatchRouteHourly(lats = lats.joinToString(","), lons = lons.joinToString(","), timezone = "UTC")
+            // A missing/extra response makes positional ownership ambiguous; never shift weather to another stop.
+            if (responses.size != points.size) return@withContext points.map { null }
 
             points.indices.map { i ->
                 val resp = responses.getOrNull(i) ?: return@map null

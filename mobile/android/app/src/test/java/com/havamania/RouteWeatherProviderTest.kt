@@ -7,6 +7,26 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RouteWeatherProviderTest {
+    @Test fun mismatchedBatchLengthNeverAssignsWeatherToWrongStop() = runBlocking {
+        val points = listOf(GeoPoint(41.0, 29.0), GeoPoint(42.0, 30.0), GeoPoint(43.0, 31.0))
+        for (count in listOf(0, 1, 2, 4)) {
+            var requests = 0
+            val provider = RouteWeatherProvider(api { method, _ ->
+                assertEquals("getBatchRouteHourly", method); requests++
+                List(count) { response }
+            })
+            assertEquals(listOf(null, null, null), provider.weatherAtBatch(points, List(3) { eta }))
+            assertEquals(1, requests)
+        }
+    }
+    @Test fun missingHourlyDataPreservesOtherStopsWithoutShiftingThem() = runBlocking {
+        val last = response.copy(hourly = response.hourly!!.copy(temperature = listOf(30.0)))
+        val provider = RouteWeatherProvider(api { _, _ -> listOf(response, response.copy(hourly = null), last) })
+        val result = provider.weatherAtBatch(listOf(GeoPoint(41.0, 29.0), GeoPoint(42.0, 30.0), GeoPoint(43.0, 31.0)), List(3) { eta })
+        assertEquals(20.0, result[0]!!.temperatureC!!, 0.0)
+        assertNull(result[1])
+        assertEquals(30.0, result[2]!!.temperatureC!!, 0.0)
+    }
     private val response = RouteForecastResponse(41.0, 29.0, timezone = "UTC", hourly = RouteHourlyDto(
         time = listOf("2026-09-15T12:00"), temperature = listOf(20.0), weatherCode = listOf(0)
     ))

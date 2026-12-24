@@ -165,7 +165,7 @@ fun TimelineWaypointItem(
         modifier = Modifier
             .fillMaxWidth()
             .height(IntrinsicSize.Min)
-            .clickable(enabled = weather != null) { onClick() }
+            .clickable { onClick() }
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.Top
     ) {

@@ -22,6 +22,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -85,8 +87,8 @@ fun TravelRouteWeatherScreen(
     val inputIssue by viewModel.inputIssue.collectAsStateWithLifecycle()
 
     val mapView = rememberMapViewWithLifecycle()
-    var mapRef by remember { mutableStateOf<MapLibreMap?>(null) }
-    var styleRef by remember { mutableStateOf<Style?>(null) }
+    var mapRef by remember(mapView) { mutableStateOf<MapLibreMap?>(null) }
+    var styleRef by remember(mapView) { mutableStateOf<Style?>(null) }
     val waypointsByMarkerId = remember(mapRef) { mutableMapOf<Long, RouteWaypoint>() }
     val selection = rememberRouteWaypointSelection(trip?.userId, tripId, routeState, waypoints)
 
@@ -261,11 +263,7 @@ if (BuildConfig.DEBUG) {
                         styleRef = style
                     })
 
-                    if (routeState == null && errorMessage == null) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(color = colors.accent)
-                        }
-                    }
+                    RouteMapStatusOverlay(routeState, errorMessage, tripMissing, inputIssue, trip != null)
                 }
 
                 Column(
@@ -373,37 +371,7 @@ if (BuildConfig.DEBUG) {
                         styleRef = style
                     })
 
-                    if (routeState == null && errorMessage == null) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(color = colors.accent)
-                        }
-                    } else if (errorMessage != null) {
-                        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.03f)), contentAlignment = Alignment.Center) {
-                            Text(
-                                text = if (tripMissing) "Bu seyahat artık kullanılamıyor. Seyahat listenden başka bir kayıt seçebilirsin."
-                                    else if (inputIssue) "Seyahat konumlarını düzelttikten sonra rotayı yeniden açabilirsin."
-                                    else if (trip == null) "Seyahat bilgileri yeniden yüklendiğinde rota burada gösterilecek."
-                                    else "Başlangıç noktası seçildiğinde rota burada gösterilecek.",
-                                style = HavamaniaTheme.typography.bodySmall,
-                                color = colors.textPrimary,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(24.dp)
-                                    .background(colors.surface, RoundedCornerShape(12.dp))
-                                    .padding(16.dp)
-                            )
-                        }
-                    } else if (routeState is RouteResult.Error || routeState is RouteResult.NoRoute) {
-                        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.05f)), contentAlignment = Alignment.Center) {
-                            Text(
-                                "Harita verisi şu an yüklenemedi",
-                                color = colors.textPrimary,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(24.dp)
-                                    .background(colors.surface, RoundedCornerShape(12.dp))
-                                    .padding(16.dp)
-                            )
-                        }
-                    }
+                    RouteMapStatusOverlay(routeState, errorMessage, tripMissing, inputIssue, trip != null)
                 }
 
                 Spacer(Modifier.height(styles.spacingLG))
@@ -449,13 +417,37 @@ if (BuildConfig.DEBUG) {
 }
 
 @Composable
+internal fun RouteMapStatusOverlay(routeState: RouteResult?, errorMessage: String?, tripMissing: Boolean,
+    inputIssue: Boolean, hasTrip: Boolean) {
+    val colors = HavamaniaTheme.colors
+    if (routeState == null && errorMessage == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = colors.accent)
+        }
+        return
+    }
+    val message = when {
+        tripMissing -> "Bu seyahat artık kullanılamıyor. Seyahat listenden başka bir kayıt seçebilirsin."
+        errorMessage != null && inputIssue -> "Seyahat konumlarını düzelttikten sonra rotayı yeniden açabilirsin."
+        errorMessage != null && !hasTrip -> "Seyahat bilgileri yeniden yüklendiğinde rota burada gösterilecek."
+        errorMessage != null -> "Başlangıç noktası seçildiğinde rota burada gösterilecek."
+        routeState is RouteResult.NoRoute -> "Bu noktalar arasında sürüş rotası bulunamadı."
+        routeState is RouteResult.Error -> "Güzergâh şu an yüklenemedi. Yeniden deneyin."
+        else -> null
+    } ?: return
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Text(message, style = HavamaniaTheme.typography.bodySmall, color = colors.textPrimary,
+            textAlign = TextAlign.Center, modifier = Modifier.padding(24.dp)
+                .background(colors.surface, RoundedCornerShape(12.dp)).padding(16.dp))
+    }
+}
+
+@Composable
 internal fun RouteWaypointDetailCard(wp: RouteWaypoint, analyzed: Boolean, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
     val colors = HavamaniaTheme.colors
     val weather = wp.weather
-    val timeStr = wp.etaEpochMillis?.let {
-        formatRouteMoment(it, LocalRouteDepartureState.current.clock)
-    } ?: "--:--"
+    val timeStr = formatRouteMoment(wp.etaEpochMillis, LocalRouteDepartureState.current.clock)
 
     Surface(
         color = colors.surface,
@@ -610,6 +602,16 @@ internal fun RouteContent(
             RouteAnalysisActionCard(analyzing, onAnalyze = { scope.launch { onAnalyze() } }, colors)
         } else if (routeState is RouteResult.Success) {
             val route = routeState.route
+            if (analyzing) {
+                Text("Hava analizi güncelleniyor…", color = colors.textPrimary)
+            }
+            analysisError?.let { error ->
+                Text("Güncelleme tamamlanamadı. Önceki hava analizi gösteriliyor.", color = colors.textPrimary)
+                Text(error, color = colors.textPrimary)
+                TextButton(enabled = !analyzing, onClick = { scope.launch { onAnalyze() } }) {
+                    Text("Hava analizini tekrar dene")
+                }
+            }
             if (hasIncompleteForecast) {
                 Text(
                     text = "Bazı güzergâh noktalarında hava verisi eksik. Bu kesimlerde tüm hava riskleri değerlendirilemedi.",
@@ -907,22 +909,39 @@ internal fun RouteMarkerSelection(
 
 @Composable
 fun MapLayer(mapView: MapView, onMapReady: (MapLibreMap, Style) -> Unit) {
+    RouteMapSurface(mapView, Modifier.semantics { contentDescription = "Güzergâh haritası" })
+    BindRouteMapStyle(mapView, LocalRouteMapStyleUrl.current, onMapReady)
+}
+
+internal val LocalRouteMapStyleUrl = staticCompositionLocalOf { MapStyleProvider.currentStyle() }
+
+@Composable
+internal fun BindRouteMapStyle(mapView: MapView, styleUrl: String, onMapReady: (MapLibreMap, Style) -> Unit) {
     val latestOnMapReady by rememberUpdatedState(onMapReady)
-    androidx.compose.ui.viewinterop.AndroidView(factory = { mapView })
-    LaunchedEffect(mapView) {
+    DisposableEffect(mapView, styleUrl) {
+        var active = true
         mapView.getMapAsync { map ->
-            map.setStyle(MapStyleProvider.currentStyle()) { style ->
-                latestOnMapReady(map, style)
+            if (active) map.setStyle(styleUrl) { style ->
+                if (active) latestOnMapReady(map, style)
             }
         }
+        onDispose { active = false }
+    }
+}
+
+@Composable
+internal fun RouteMapSurface(mapView: MapView, modifier: Modifier = Modifier) {
+    key(mapView) {
+        androidx.compose.ui.viewinterop.AndroidView(factory = { mapView }, modifier = modifier)
     }
 }
 
 @Composable
 fun rememberMapViewWithLifecycle(): MapView {
     val context = LocalContext.current
-    val mapView = remember { MapView(context) }
-    val lifecycleObserver = remember {
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val mapView = remember(context, lifecycle) { MapView(context) }
+    val lifecycleObserver = remember(mapView) {
         androidx.lifecycle.LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_CREATE -> mapView.onCreate(null)
@@ -936,8 +955,7 @@ fun rememberMapViewWithLifecycle(): MapView {
             }
         }
     }
-    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    DisposableEffect(lifecycle) {
+    DisposableEffect(mapView, lifecycle) {
         lifecycle.addObserver(lifecycleObserver)
         onDispose {
             lifecycle.removeObserver(lifecycleObserver)

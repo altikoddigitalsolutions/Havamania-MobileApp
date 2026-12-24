@@ -20,6 +20,36 @@ import org.junit.Test
 
 class RouteDepartureUiDeviceTest {
     @get:Rule val compose = createComposeRule()
+    @Test fun failedRefreshShowsPreviousDataWarningAndRetryProgress() {
+        val now = Instant.now()
+        val departure = now.plusSeconds(3600).atZone(ZoneId.of("Europe/Istanbul"))
+        val trip = TravelPlan(city = "Ankara", startDate = departure.toLocalDate(), endDate = departure.toLocalDate(),
+            departureTime = departure.toLocalTime().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")))
+        val clock = routeNotificationClock(trip, "Europe/Istanbul", now)!!
+        var error by mutableStateOf<String?>("Tahmin alınamadı.")
+        var busy by mutableStateOf(false)
+        compose.setContent {
+            val colors = ThemeFactory.createColors(AppTheme.LIGHT)
+            CompositionLocalProvider(LocalHavamaniaColors provides colors, LocalHavamaniaTypography provides ThemeFactory.createTypography(colors),
+                LocalRouteDepartureState provides RouteDepartureUiState(clock = clock)) {
+                ProvideResponsiveLayout { MaterialTheme {
+                    Column(Modifier.width(320.dp).height(650.dp).verticalScroll(rememberScrollState())) {
+                        RouteContent(trip, RouteResult.Success(RoutePath(emptyList(), 1000.0, 600.0)), emptyList(), null, null,
+                            clock.departure.toEpochMilli(), busy, true, false, error,
+                            onRetryRoute = {}, onAnalyze = { busy = true; error = null }, onSelect = {})
+                    }
+                } }
+            }
+        }
+        compose.onNodeWithText("Güncelleme tamamlanamadı. Önceki hava analizi gösteriliyor.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Tahmin alınamadı.").assertExists()
+        compose.onNodeWithText("Hava analizini tekrar dene").performScrollTo().performClick()
+        compose.onNodeWithText("Hava analizi güncelleniyor…").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Tahmin alınamadı.").assertDoesNotExist()
+        compose.runOnIdle { busy = false }
+        compose.onNodeWithText("Hava analizi güncelleniyor…").assertDoesNotExist()
+        compose.onNodeWithText("Güncelleme tamamlanamadı. Önceki hava analizi gösteriliyor.").assertDoesNotExist()
+    }
     @Test fun unresolvedClockCannotEnableAnalysisAndRetryCanRecover() {
         val local = Instant.now().plusSeconds(3600).atZone(ZoneId.of("America/New_York"))
         val trip = TravelPlan(city = "Tokyo", startDate = local.toLocalDate(), endDate = local.toLocalDate().plusDays(1),
